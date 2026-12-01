@@ -16,13 +16,13 @@ These items describe implementation. Recorded CPU/browser and AMD GPU checks hav
 
 ## Pretrained base weights
 
-**The 500K supervised pretrained base weights are published on Hugging Face at [`Draft12138/RiichiLM-Base`](https://huggingface.co/Draft12138/RiichiLM-Base)** (`riichilm-base-500k.pt`, **CC-BY-NC-4.0**), while pretraining continues toward the **1M-step** base checkpoint (`riichilm-base-1m.pt`) planned for release in the same repository. Open-weight releases are strictly limited to these two supervised pretrained base checkpoints (`500K` and `1M`); subsequent RL-stage artifacts (RL policy weights and related auxiliary models) will not be released as open weights, and future RL roadmap/design plans are not publicly disclosed at this time.
+**Both the 500K and 1M supervised pretrained base weights are published on Hugging Face at [`Draft12138/RiichiLM-Base`](https://huggingface.co/Draft12138/RiichiLM-Base)** (`riichilm-base-500k.pt` and `riichilm-base-1m.pt`, **CC-BY-NC-4.0**). Open-weight releases are strictly limited to these two supervised pretrained base checkpoints (`500K` and `1M`); subsequent RL-stage artifacts (RL policy weights and related auxiliary models) will not be released as open weights, and future RL roadmap/design plans are not publicly disclosed at this time.
 
 - [x] Publish the 500K pretrained base model weights (`riichilm-base-500k.pt`), SHA-256 checksums, `CC-BY-NC-4.0` license, model configuration, and loading instructions at [`Draft12138/RiichiLM-Base`](https://huggingface.co/Draft12138/RiichiLM-Base).
 - [x] Verify the downloaded 500K Hugging Face artifact via SHA-256 checksum, `weights_only=True` loading, Web catalog resolution, and a single-round GPU (`cuda:0`) headless `arena-evaluate` run.
-- [ ] Complete **1M-step** pretraining, publish `riichilm-base-1m.pt` and the 1M model card to `Draft12138/RiichiLM-Base`, and verify the published artifact.
+- [x] Complete **1M-step** pretraining, publish `riichilm-base-1m.pt` and the 1M model card to `Draft12138/RiichiLM-Base`, and verify the published artifact.
 
-See the [README](README.md) and [500K model card](docs/model-card-500k.md) for usage details. Training and evaluation datasets remain outside the release. Inference weights alone do not provide the optimizer, RNG, data cursor, and compatible corpus required for full training recovery.
+See the [README](README.md), [1M model card](docs/model-card-1m.md), and [500K model card](docs/model-card-500k.md) for usage details. Training and evaluation datasets remain outside the release. Inference weights alone do not provide the optimizer, RNG, data cursor, and compatible corpus required for full training recovery.
 
 ## Experimentation and evaluation
 
@@ -36,6 +36,6 @@ See the [README](README.md) and [500K model card](docs/model-card-500k.md) for u
 
 ## Distribution
 
-For learning and research. Training datasets, evaluation datasets, and private game records are not distributed. Open-weight releases are limited to the `500K` and planned `1M` supervised pretrained base models under **CC-BY-NC-4.0** and exclude subsequent RL-stage artifacts (RL policy weights and related auxiliary models); the codebase remains **Apache-2.0**. Use compatible, appropriately licensed inputs for training.
+For learning and research. Training datasets, evaluation datasets, and private game records are not distributed. Open-weight releases are limited to the `500K` and `1M` supervised pretrained base models under **CC-BY-NC-4.0** and exclude subsequent RL-stage artifacts (RL policy weights and related auxiliary models); the codebase remains **Apache-2.0**. Use compatible, appropriately licensed inputs for training.
 
 [Get started](README.md) · [Contribute](CONTRIBUTING.md)

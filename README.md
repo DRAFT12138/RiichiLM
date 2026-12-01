@@ -10,11 +10,11 @@
 
 Build a Mahjong policy, train it on your own data, improve it through self-play, and watch its decisions at a real table. RiichiLM connects Qwen3-based sequence models, a Rust rules engine, reinforcement learning, and an illustrated browser arena in one research codebase.
 
-> ### 🎉 RiichiLM-Base 500K Pretrained Weights Are Now Open Source!
+> ### 🎉 RiichiLM-Base 1M & 500K Pretrained Weights Are Now Open Source!
 >
-> 🎉 **Download on Hugging Face: [`Draft12138/RiichiLM-Base`](https://huggingface.co/Draft12138/RiichiLM-Base)** (`riichilm-base-500k.pt`, **CC-BY-NC-4.0**, SHA-256 `1ed015d480b90790cd843c871f8162bbaae3019a408c4a082432b7e5e24a9b86`; see the [500K model card](docs/model-card-500k.md)).
->
-> 🚀 **Coming next — 1M-step base model**: Pretraining is actively continuing toward **1,000,000 (1M) optimizer updates** (`riichilm-base-1m.pt`), planned for open-weight release in the same Hugging Face repository upon completion.
+> 🎉 **Download on Hugging Face: [`Draft12138/RiichiLM-Base`](https://huggingface.co/Draft12138/RiichiLM-Base)** (**CC-BY-NC-4.0**):
+> - **1M base (`riichilm-base-1m.pt`)**: `1,000,000` optimizer updates (`303,755,010` examples updated), SHA-256 `521b374e0804fe0a251c760ece3e41bc164ca5e702dd2259c8b065e2a4a1ae1e` ([1M model card](docs/model-card-1m.md))
+> - **500K base (`riichilm-base-500k.pt`)**: `500,000` optimizer updates (`151,877,118` examples updated), SHA-256 `1ed015d480b90790cd843c871f8162bbaae3019a408c4a082432b7e5e24a9b86` ([500K model card](docs/model-card-500k.md))
 >
 > 📌 **Open-weight scope**: Releases are limited to these two supervised pretrained base models (`500K` and `1M`); subsequent RL-stage artifacts (RL policy weights and related auxiliary models) will not be released as open weights, and detailed RL roadmap/design plans are not publicly disclosed at this time.
 
@@ -128,7 +128,7 @@ For GPU model players, start with `--device cuda:0` (also used by ROCm). Web inf
 
 Web and CLI model players keep separate prefix KV caches for each seat, reuse matching history, and recompute changed tails. `--gpu-memory-gib 16` sets the shared process budget (default: 16 GiB); allocations grow on demand, and the effective cap adapts to free VRAM with driver headroom. Under pressure, older prefix caches are evicted first. GPU prefill uses chunks of at most 2,048 tokens while retaining the full context. CPU inference ignores the GPU cap. BF16 rounding may differ between full and incremental computation.
 
-For custom Qwen3 policy weights, place `.pt` or `.pth` files directly in `weights/` and refresh the model list, or pass `--weights-root /path/to/weights`. To try the released 500K base model, download `riichilm-base-500k.pt` from [Hugging Face](https://huggingface.co/Draft12138/RiichiLM-Base) into `weights/` (`hf download Draft12138/RiichiLM-Base riichilm-base-500k.pt --local-dir weights`). This entry accepts training `state.pt`, inference exports and plain state dictionaries without run metadata, training data or fingerprint checks; model tensors must fit the network. Plain state dictionaries default to the current v2 input, 8,192-token context and RoPE theta 1,000,000; override these with a same-stem `.json` model configuration. Export a smaller file without optimizer or recovery state using `.venv/bin/python -m mahjong export-weights --checkpoint /path/to/state.pt --output weights/my-policy.pt`; tensor precision and the original file are preserved.
+For custom Qwen3 policy weights, place `.pt` or `.pth` files directly in `weights/` and refresh the model list, or pass `--weights-root /path/to/weights`. To try the released base models, download `riichilm-base-1m.pt` (or `riichilm-base-500k.pt`) from [Hugging Face](https://huggingface.co/Draft12138/RiichiLM-Base) into `weights/` (`hf download Draft12138/RiichiLM-Base riichilm-base-1m.pt --local-dir weights`). This entry accepts training `state.pt`, inference exports and plain state dictionaries without run metadata, training data or fingerprint checks; model tensors must fit the network. Plain state dictionaries default to the current v2 input, 8,192-token context and RoPE theta 1,000,000; override these with a same-stem `.json` model configuration. Export a smaller file without optimizer or recovery state using `.venv/bin/python -m mahjong export-weights --checkpoint /path/to/state.pt --output weights/my-policy.pt`; tensor precision and the original file are preserved.
 
 Run four AI players without a browser using `arena-evaluate`. Players accept `weights:<file>`, `checkpoint:<directory>`, `llm:<id>`, or `random`. GPU models use the same BF16/FlashAttention execution as Web, and both `web-play` and `arena-evaluate` support configurable `temperature` and `top-p` sampling (`0` for greedy, default `0.7` / `0.9`). Repeated model seats share weights and keep independent sampling RNGs. Reports include scores and net points grouped by model, with per-seat averages for models occupying multiple seats.
 

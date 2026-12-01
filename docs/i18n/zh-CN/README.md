@@ -10,11 +10,11 @@
 
 用自己的数据训练麻将策略，通过自我对弈改进模型，再到真实规则的牌桌上观察它的选择。RiichiLM 将 Qwen3 序列模型、Rust 规则引擎、强化学习与插画风浏览器牌桌连接在同一套研究代码中。
 
-> ### 🎉 RiichiLM-Base 50 万步预训练基座权重正式开源啦！
+> ### 🎉 RiichiLM-Base 100 万步与 50 万步预训练基座权重现已开源！
 >
-> 🎉 **Hugging Face 立即下载：[`Draft12138/RiichiLM-Base`](https://huggingface.co/Draft12138/RiichiLM-Base)**（`riichilm-base-500k.pt`，**CC-BY-NC-4.0**，SHA-256 `1ed015d480b90790cd843c871f8162bbaae3019a408c4a082432b7e5e24a9b86`；详情见[50 万步模型卡](model-card-500k.md)）。
->
-> 🚀 **后续预告 — 100 万步（1M）基座模型**：当前正继续预训练至 **1,000,000（1M）次优化器更新**（`riichilm-base-1m.pt`），完成后计划在同一 Hugging Face 仓库开源发布。
+> 🎉 **Hugging Face 立即下载：[`Draft12138/RiichiLM-Base`](https://huggingface.co/Draft12138/RiichiLM-Base)**（**CC-BY-NC-4.0**）：
+> - **100 万步底座（`riichilm-base-1m.pt`）**：`1,000,000` 次优化器更新（`303,755,010` 样本更新），SHA-256 `521b374e0804fe0a251c760ece3e41bc164ca5e702dd2259c8b065e2a4a1ae1e`（[100 万步模型卡](model-card-1m.md)）
+> - **50 万步底座（`riichilm-base-500k.pt`）**：`500,000` 次优化器更新（`151,877,118` 样本更新），SHA-256 `1ed015d480b90790cd843c871f8162bbaae3019a408c4a082432b7e5e24a9b86`（[50 万步模型卡](model-card-500k.md)）
 >
 > 📌 **开源范围说明**：权重开源仅限上述两个监督预训练基座模型（`500K` 与 `1M`）；后续强化学习（RL）阶段产物（含 RL 策略权重及相关辅助模型）不在开源权重发布范围内，详细 RL 路线与方案暂不公开。
 
@@ -128,7 +128,7 @@ uv pip install --python .venv/bin/python --no-deps outputs/wheels/riichienv-*.wh
 
 Web 与 CLI 模型玩家按席位保留前缀 KV，复用相同历史并重算变化的尾部。`--gpu-memory-gib 16` 设置所有模型和席位共享的进程预算，默认16GiB；显存按需分配，实际额度根据空闲显存动态调整并为驱动预留余量。显存紧张时先淘汰较旧的前缀缓存。GPU 预填充每块最多2048 token，保留全部上下文。CPU 忽略 GPU 预算；完整与增量计算的 BF16 舍入可能不同。
 
-自定义 Qwen3 策略权重：将 `.pt`／`.pth` 直接放入 `weights/` 并刷新模型列表，或传入 `--weights-root /path/to/weights`。如需直接体验已发布的 50 万步基座模型，可从 [Hugging Face](https://huggingface.co/Draft12138/RiichiLM-Base) 下载至 `weights/`（`hf download Draft12138/RiichiLM-Base riichilm-base-500k.pt --local-dir weights`）。支持训练 `state.pt`、精简推理文件和裸 `state_dict`，不要求 run 元数据、训练数据或指纹一致；模型张量须与网络结构相容。裸权重默认当前 v2 输入、8192 token 和 RoPE theta 1000000，可通过同名 `.json` 模型配置覆盖。使用 `.venv/bin/python -m mahjong export-weights --checkpoint /path/to/state.pt --output weights/my-policy.pt` 去掉优化器及恢复状态，保留张量精度和原文件。
+自定义 Qwen3 策略权重：将 `.pt`／`.pth` 直接放入 `weights/` 并刷新模型列表，或传入 `--weights-root /path/to/weights`。如需直接体验已发布的基座模型，可从 [Hugging Face](https://huggingface.co/Draft12138/RiichiLM-Base) 下载 `riichilm-base-1m.pt`（或 `riichilm-base-500k.pt`）至 `weights/`（`hf download Draft12138/RiichiLM-Base riichilm-base-1m.pt --local-dir weights`）。支持训练 `state.pt`、精简推理文件和裸 `state_dict`，不要求 run 元数据、训练数据或指纹一致；模型张量须与网络结构相容。裸权重默认当前 v2 输入、8192 token 和 RoPE theta 1000000，可通过同名 `.json` 模型配置覆盖。使用 `.venv/bin/python -m mahjong export-weights --checkpoint /path/to/state.pt --output weights/my-policy.pt` 去掉优化器及恢复状态，保留张量精度和原文件。
 
 使用 `arena-evaluate` 可在无浏览器环境运行四 AI 对局，玩家支持 `weights:<文件>`、`checkpoint:<目录>`、`llm:<id>` 或 `random`。GPU 模型与 Web 使用相同的 BF16／FlashAttention 路径，`web-play` 与 `arena-evaluate` 均支持配置 `temperature` 与 `top-p` 采样（`0` 为贪心，默认 `0.7` / `0.9`）；同模型多席共享权重、采样 RNG 独立。报告按模型汇总最终点数和净得失点，并列出每席均值，便于比较占多个席位的模型。
 
