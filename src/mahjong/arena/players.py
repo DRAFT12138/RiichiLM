@@ -79,14 +79,21 @@ class ModelPlayer:
 def load_model_policy(path, *, kind='checkpoint', device='cpu', memory_budget=None):
     """Use one model execution policy for Web and headless model players."""
     from mahjong.inference.policy import PolicyInference
+    from mahjong.policy.execution import policy_precision, set_policy_precision
 
     if memory_budget is not None:
         memory_budget.refresh()
     precision = 'bf16-mixed' if device == 'cuda:0' else '32-true'
     if kind == 'weights':
-        loader = PolicyInference.from_weights
-    elif kind == 'checkpoint':
-        loader = PolicyInference.from_checkpoint
-    else:
-        raise MahjongError('CONFIG_INVALID', 'unknown model player source')
-    return loader(path, device=device, precision=precision)
+        return PolicyInference.from_weights(path, device=device, precision=precision)
+    if kind == 'checkpoint':
+        return PolicyInference.from_checkpoint(path, device=device, precision=precision)
+    if kind == 'actor':
+        loaded = PolicyInference.from_actor_snapshot(path, device=device)
+        if policy_precision(loaded.model) != precision:
+            if precision == 'bf16-mixed':
+                loaded.lm.set_attn_implementation('sdpa')
+            set_policy_precision(loaded.model, precision)
+            return PolicyInference(loaded.model, source=loaded.source, precision=precision)
+        return loaded
+    raise MahjongError('CONFIG_INVALID', 'unknown model player source')

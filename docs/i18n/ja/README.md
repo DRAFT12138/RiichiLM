@@ -130,13 +130,29 @@ Web と CLI のモデルプレイヤーは席ごとに prefix KV を保持し、
 
 自前の Qwen3 方策重みは `.pt`／`.pth` を `weights/` に置いてモデル一覧を更新するか、`--weights-root /path/to/weights` で指定します。公開済みのベースモデルを試す場合は、[Hugging Face](https://huggingface.co/Draft12138/RiichiLM-Base) から `riichilm-base-1m.pt`（または `riichilm-base-500k.pt`）を `weights/` にダウンロードしてください（`hf download Draft12138/RiichiLM-Base riichilm-base-1m.pt --local-dir weights`）。学習用 `state.pt`、推論用エクスポート、裸の `state_dict` に対応し、run メタデータ・学習データ・指紋の一致を要求しません。テンソルとネットワーク構造の互換性は必要です。裸の重みは現在の v2 入力、8192 token、RoPE theta 1000000 を既定とし、同名の `.json` モデル設定で変更できます。`.venv/bin/python -m mahjong export-weights --checkpoint /path/to/state.pt --output weights/my-policy.pt` で optimizer と復帰状態を除去し、テンソル精度と元ファイルを保持します。
 
-`arena-evaluate` でブラウザーを使わずに四 AI 対局を実行できます。プレイヤーは `weights:<ファイル>`、`checkpoint:<ディレクトリ>`、`llm:<id>`、`random` に対応します。GPU モデルは Web と同じ BF16／FlashAttention を使い、`web-play`・`arena-evaluate` ともに `temperature` と `top-p` サンプリング（`0` で貪欲法、既定 `0.7` / `0.9`）を設定できます。同一モデルの複数席は重みを共有し、サンプリング RNG は独立します。レポートはモデル別に最終点数と純増減を集計し、複数席のモデルを比較するための一席あたり平均も記録します。
+`arena-evaluate` でブラウザーを使わずに四 AI 対局を実行できます。プレイヤーは `weights:<ファイル>`、`checkpoint:<ディレクトリ>`、`actor:<ディレクトリ>`、`llm:<id>`、`random` に対応します。GPU モデルは Web と同じ BF16／FlashAttention を使い、`web-play`・`arena-evaluate` ともに `temperature` と `top-p` サンプリング（`0` で貪欲法、既定 `0.7` / `0.9`）を設定できます。同一モデルの複数席は重みを共有し、サンプリング RNG は独立します。レポートはモデル別に最終点数、純増減、順位分布、ラス回避率、順位効用、18 項目の打牌スタイル統計、シード群 Bootstrap 信頼区間を集計します。
 
 ```bash
 .venv/bin/python -m mahjong arena-evaluate \
-  --players weights:weights/my-policy.pt weights:weights/my-policy.pt random random \
+  --players weights:weights/riichilm-base-1m.pt weights:weights/riichilm-base-1m.pt random random \
   --mode hanchan --device cuda:0 --seeds 42 43 \
   --output outputs/arena/two-hanchan.json
+```
+
+`weights:`、`checkpoint:`、`actor:`、`llm:`、`random` を横断評価するには `python -m mahjong bench` を利用できます：
+
+- `bench nanikiru`：用意した何切るデータセット上で厳密な合法分布 Top-1/2/3、NLL、ECE/Brier 較正、誤答エクスポートを算出。
+- `bench efficiency`：ルールエンジンによる向聴数・受け入れ枚数評価（最大受け入れ一致率、向聴後退率、受け入れ損失、聴牌逃し率）。
+- `bench offline`：互換コーパスの held-out 検証分割を用いた 6 つの戦術シナリオ評価および同一局面 6 軸打ち筋指紋。
+- `bench paired`・`bench ladder`：中断再開対応の 4 席入替 1v3 重複対戦比較（シード群 95% Bootstrap CI + 置換検定；正式な強さ主張には失敗 0 で ≥250 組が必要）および 4 人 Plackett-Luce Elo ラダー・18 項目打ち筋指標・局況適応統計。
+- `bench suite`・`bench report`：`fast` / `standard` / `release` プリセット実行と統合評価カード生成。
+
+```bash
+.venv/bin/python -m mahjong bench paired \
+  --candidate 1m=weights:weights/riichilm-base-1m.pt \
+  --baseline 500k=weights:weights/riichilm-base-500k.pt \
+  --seed-groups 32 --device cuda:0 \
+  --output outputs/bench/paired-1m-vs-500k
 ```
 
 外部 LLM を追加するには、次の構造の JSON 設定を作成し、`web-play` に `--llm-config /path/to/players.json` を追加します。

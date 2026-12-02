@@ -62,9 +62,9 @@ def parser():
     web.add_argument('--decision-timeout', type=float, default=120)
     web.add_argument('--dev-origin', help='本机 Vite 开发页面 origin，如 http://localhost:5173')
     web.add_argument('--llm-config', help='服务端 LLM 玩家 JSON 配置；密钥只从环境变量读取')
-    arena = commands.add_parser('arena-evaluate', help='通用玩家对战评估：LLM、本地 NTP 和随机策略')
+    arena = commands.add_parser('arena-evaluate', help='通用玩家对战评估：LLM、本地 NTP、RL Actor 和随机策略')
     arena.add_argument('--players', nargs=4, required=True, metavar='PLAYER',
-                       help='每席 random、llm:<id>、checkpoint:<目录> 或 weights:<文件>')
+                       help='每席 random、llm:<id>、checkpoint:<目录>、weights:<文件> 或 actor:<目录>')
     arena.add_argument('--llm-config', help='与 web-play 共用的 LLM 玩家 JSON 配置')
     arena.add_argument('--mode', choices=('single', 'tonpuu', 'hanchan'), default='hanchan')
     arena.add_argument('--device', choices=('cpu', 'cuda:0'), default='cpu')
@@ -78,6 +78,9 @@ def parser():
     arena.add_argument('--top-p', type=float, default=DEFAULT_INFERENCE_TOP_P,
                        help=f'本地模型推理 Top-P 核采样 (0, 1]，默认 {DEFAULT_INFERENCE_TOP_P}')
     arena.add_argument('--output', required=True, help='评估 JSON 报告；不改写已有文件')
+    bench_p = commands.add_parser('bench', help='多维度模型评估与客观风格画像套件')
+    from mahjong.bench.cli import register_bench_cli
+    register_bench_cli(bench_p)
     return result
 
 
@@ -89,10 +92,13 @@ def main(argv=None):
         command_parser = parser()
         options, trailing = command_parser.parse_known_args(arguments)
         if trailing:
-            if options.command in ('inspect', 'web-play', 'arena-evaluate', 'export-weights') or (options.command == 'rl' and options.rl_command == 'resume') or any(token.startswith('-') or '=' not in token for token in trailing):
+            if options.command in ('inspect', 'web-play', 'arena-evaluate', 'export-weights', 'bench') or (options.command == 'rl' and options.rl_command == 'resume') or any(token.startswith('-') or '=' not in token for token in trailing):
                 command_parser.error('unrecognized arguments: ' + ' '.join(trailing))
             options.overrides.extend(trailing)
         try:
+            if options.command == 'bench':
+                from mahjong.bench.cli import dispatch_bench_cli
+                return dispatch_bench_cli(options, cancel=stop.requested)
             if options.command == 'export-weights':
                 from mahjong.inference.weights import export_policy_weights
                 path = export_policy_weights(options.checkpoint, options.output)

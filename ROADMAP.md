@@ -10,6 +10,7 @@ RiichiLM's current capabilities and next priorities. Priorities may change; play
 - [x] Action-token supervision, shared-context training, and full checkpoint recovery.
 - [x] Self-play collection, Oracle Critic, KL-anchored PPO, frozen-opponent pool, and RL round-boundary recovery.
 - [x] Human-vs-AI play, four-AI spectating, and headless matches with local NTP checkpoints, custom weights, external LLMs, or random players, including configurable `temperature` and `top-p` inference sampling.
+- [x] Multi-benchmark evaluation suite (`mahjong bench`): Nanikiru distribution & calibration, rule-engine tile efficiency, held-out tactical scenarios & 6-axis style fingerprinting, 1v3 duplicate paired testing, and 4-player Plackett-Luce Elo ladder with 18-metric match style statistics.
 - [x] English, Chinese, and Japanese interfaces and documentation; public repository and CI.
 
 These items describe implementation. Recorded CPU/browser and AMD GPU checks have their own scope; independent CUDA runtime validation remains open.
@@ -30,7 +31,7 @@ See the [README](README.md), [1M model card](docs/model-card-1m.md), and [500K m
 - [ ] Evaluate long-run shared-context throughput, numerical behavior, and training quality with reproducible inputs.
 - [ ] Broaden independent CUDA installation/runtime validation and native-build coverage.
 - [ ] Measure Web model latency and memory across workloads.
-- [ ] Add standalone Nanikiru evaluation for exported weights and multi-checkpoint Elo/style benchmarking.
+- [x] Add standalone Nanikiru evaluation for exported weights and multi-checkpoint Elo/style benchmarking (`mahjong bench`).
 - [ ] Improve three-language terminology, accessibility, and narrow-screen layouts.
 - [ ] Report statistically powered four-seat-rotated comparisons (with uncertainty intervals, style diagnostics, and compute cost) and reproducible evaluation procedures.
 

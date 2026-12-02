@@ -130,13 +130,29 @@ Web 与 CLI 模型玩家按席位保留前缀 KV，复用相同历史并重算�
 
 自定义 Qwen3 策略权重：将 `.pt`／`.pth` 直接放入 `weights/` 并刷新模型列表，或传入 `--weights-root /path/to/weights`。如需直接体验已发布的基座模型，可从 [Hugging Face](https://huggingface.co/Draft12138/RiichiLM-Base) 下载 `riichilm-base-1m.pt`（或 `riichilm-base-500k.pt`）至 `weights/`（`hf download Draft12138/RiichiLM-Base riichilm-base-1m.pt --local-dir weights`）。支持训练 `state.pt`、精简推理文件和裸 `state_dict`，不要求 run 元数据、训练数据或指纹一致；模型张量须与网络结构相容。裸权重默认当前 v2 输入、8192 token 和 RoPE theta 1000000，可通过同名 `.json` 模型配置覆盖。使用 `.venv/bin/python -m mahjong export-weights --checkpoint /path/to/state.pt --output weights/my-policy.pt` 去掉优化器及恢复状态，保留张量精度和原文件。
 
-使用 `arena-evaluate` 可在无浏览器环境运行四 AI 对局，玩家支持 `weights:<文件>`、`checkpoint:<目录>`、`llm:<id>` 或 `random`。GPU 模型与 Web 使用相同的 BF16／FlashAttention 路径，`web-play` 与 `arena-evaluate` 均支持配置 `temperature` 与 `top-p` 采样（`0` 为贪心，默认 `0.7` / `0.9`）；同模型多席共享权重、采样 RNG 独立。报告按模型汇总最终点数和净得失点，并列出每席均值，便于比较占多个席位的模型。
+使用 `arena-evaluate` 可在无浏览器环境运行四 AI 对局，玩家支持 `weights:<文件>`、`checkpoint:<目录>`、`actor:<目录>`、`llm:<id>` 或 `random`。GPU 模型与 Web 使用相同的 BF16／FlashAttention 路径，`web-play` 与 `arena-evaluate` 均支持配置 `temperature` 与 `top-p` 采样（`0` 为贪心，默认 `0.7` / `0.9`）；同模型多席共享权重、采样 RNG 独立。报告按模型汇总最终点数、净得失点、顺位分布、避四率、顺位效用、18 项实战风格统计与种子组级置信区间。
 
 ```bash
 .venv/bin/python -m mahjong arena-evaluate \
-  --players weights:weights/my-policy.pt weights:weights/my-policy.pt random random \
+  --players weights:weights/riichilm-base-1m.pt weights:weights/riichilm-base-1m.pt random random \
   --mode hanchan --device cuda:0 --seeds 42 43 \
   --output outputs/arena/two-hanchan.json
+```
+
+如需对 `weights:`、`checkpoint:`、`actor:`、`llm:` 与 `random` 做多维度对比评估，可使用 `python -m mahjong bench`：
+
+- `bench nanikiru`：在自备 Nanikiru 题集上计算精确合法分布 Top-1/2/3、NLL、ECE/Brier 校准、分层准确率与错题导出。
+- `bench efficiency`：基于规则引擎实时计算向听与有效进张（最大进张一致率、向听倒退率、进张损失与漏听率）。
+- `bench offline`：在自备兼容语料的 held-out validation 划分上评测六大战术子场景与受控同局面六维风格指纹。
+- `bench paired` 与 `bench ladder`：支持 `--resume` 断点续跑的 1v3 四席换座复式配对（种子组级 95% Bootstrap CI + 置换检验；正式棋力声明需 ≥250 组零失败）及 4 人原生 Plackett-Luce Elo 天梯、18 项实战风格雷达与场况自适应统计。
+- `bench suite` 与 `bench report`：提供 `fast` / `standard` / `release` 预设流水线并聚合生成统一模型评估卡。
+
+```bash
+.venv/bin/python -m mahjong bench paired \
+  --candidate 1m=weights:weights/riichilm-base-1m.pt \
+  --baseline 500k=weights:weights/riichilm-base-500k.pt \
+  --seed-groups 32 --device cuda:0 \
+  --output outputs/bench/paired-1m-vs-500k
 ```
 
 外接 LLM：自行创建以下结构的 JSON 配置，在 `web-play` 后追加 `--llm-config /path/to/players.json`：

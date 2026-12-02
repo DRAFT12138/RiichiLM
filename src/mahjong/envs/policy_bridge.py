@@ -117,6 +117,8 @@ class RiichiDecisionBridge:
         self._observed = {}
         self._transitions = {}
         self._transition_hashes = {}
+        self._mjai_history = []
+        self._mjai_in_round = False
         self._round = -1
         self._builder = None
         self._session = OfflineSession(self._options, rule=self._rule)
@@ -194,11 +196,51 @@ class RiichiDecisionBridge:
             tuple((p, json.dumps(a.to_dict(), sort_keys=True)) for p, a in sorted(actions.items())),
             tuple(fact_jsons), tuple(observations))
         self._ingest_transition(transition, actions=actions, _parsed_facts=new)
+        self._record_mjai_facts(new)
         if self._evidence_sink is not None:
             self._evidence_sink.append(transition)
         self._log_offset = log_len
         self._seq += 1
         self._batch = batch
+
+    def _record_mjai_facts(self, new_facts):
+        history = getattr(self, '_mjai_history', None)
+        if history is None:
+            history = []
+            self._mjai_history = history
+        in_round = bool(getattr(self, '_mjai_in_round', False))
+        for raw in new_facts:
+            kind = raw.get('type')
+            if kind == 'start_game':
+                if not any(item.get('type') == 'start_game' for item in history):
+                    history.append(deepcopy(raw))
+                continue
+            if not history:
+                history.append({'type': 'start_game', 'names': ['0', '1', '2', '3']})
+            if kind == 'start_kyoku':
+                if in_round and history[-1].get('type') != 'end_kyoku':
+                    history.append({'type': 'end_kyoku'})
+                history.append(deepcopy(raw))
+                in_round = True
+            elif kind == 'end_kyoku':
+                history.append(deepcopy(raw))
+                in_round = False
+            elif kind == 'end_game':
+                if in_round and history[-1].get('type') != 'end_kyoku':
+                    history.append({'type': 'end_kyoku'})
+                in_round = False
+                history.append(deepcopy(raw))
+            else:
+                history.append(deepcopy(raw))
+        self._mjai_in_round = in_round
+
+    def export_mjai_log(self):
+        """Return a deep copy of the canonical MJAI event stream for post-game statistics."""
+        self._check()
+        history = deepcopy(getattr(self, '_mjai_history', []))
+        if self._status == 'round_ended' and history and history[-1].get('type') not in ('end_kyoku', 'end_game'):
+            history.append({'type': 'end_kyoku'})
+        return history
 
     def _ingest_transition(self, transition, *, actions=None, _parsed_facts=None):
         self._check()

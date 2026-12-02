@@ -59,10 +59,19 @@ def run_match(bridge, players, *, seed, single_round=False, decision_timeout=120
     except Exception as exc:
         error = dict(code="EVALUATION_FAILED", message=f"评估执行失败（{type(exc).__name__}）",
                      exception_type=type(exc).__name__, traceback=traceback.format_exc())
+    style_stats = None
+    if status == "complete":
+        try:
+            from mahjong.bench.metrics import extract_match_style_stats
+
+            style_stats = extract_match_style_stats(bridge.export_mjai_log())
+        except Exception:
+            style_stats = None
     return dict(status=status, error=error, seed=seed, rounds=rounds, windows=windows,
                 seconds=time.monotonic() - started, scores=scores, ranks=ranks,
                 unclaimed_kyotaku=pool, decisions=loop.decisions,
-                llm_stats=[deepcopy(getattr(p, "stats", None)) for p in players])
+                llm_stats=[deepcopy(getattr(p, "stats", None)) for p in players],
+                style_stats=style_stats)
 
 
 def evaluate_cli(options, *, cancel=None, on_match=None):
@@ -91,9 +100,9 @@ def evaluate_cli(options, *, cancel=None, on_match=None):
         elif spec in configs:
             identities.append(dict(kind="llm", **configs[spec].public(),
                                    config=asdict(configs[spec])))
-        elif spec.startswith(("checkpoint:", "weights:")):
+        elif spec.startswith(("checkpoint:", "weights:", "actor:")):
             prefix, path = spec.split(':', 1)
-            kind = 'weights' if prefix == 'weights' else 'checkpoint'
+            kind = prefix
             if not path:
                 raise MahjongError('CONFIG_INVALID', 'model player path is empty')
             path = Path(path).resolve()
@@ -105,6 +114,14 @@ def evaluate_cli(options, *, cancel=None, on_match=None):
                     source = policy.source
                     identity = {k: source[k] for k in (
                         'run_id', 'attempt_id', 'checkpoint_id', 'manifest_hash', 'global_step')}
+                elif kind == 'actor':
+                    source = policy.source or {}
+                    ref = source.get('actor_ref', {})
+                    identity = dict(
+                        checkpoint_id=path.name,
+                        artifact_id=ref.get('artifact_id', path.name),
+                        weights_sha256=ref.get('weights_sha256'),
+                    )
                 else:
                     with path.open('rb') as stream:
                         sha = hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -116,7 +133,7 @@ def evaluate_cli(options, *, cancel=None, on_match=None):
             policies[spec] = sources[key]
             identities.append(deepcopy(source_identities[key]))
         else:
-            raise MahjongError("CONFIG_INVALID", "玩家必须为 random、已配置的 llm:<id>、checkpoint:<目录> 或 weights:<文件>")
+            raise MahjongError("CONFIG_INVALID", "玩家必须为 random、已配置的 llm:<id>、checkpoint:<目录>、weights:<文件> 或 actor:<目录>")
     outcomes = []
     for seed in options.seeds:
         for rotation in range(4 if options.rotate else 1):
@@ -192,6 +209,7 @@ def evaluate_cli(options, *, cancel=None, on_match=None):
 
 def model_summaries(identities, outcomes, groups, initial_scores):
     """Group repeated model seats; only fully completed seed groups count."""
+    from mahjong.bench.metrics import aggregate_style_stats, seed_group_bootstrap_ci
     from mahjong.inference.policy import digest
 
     entries = {}
@@ -201,28 +219,56 @@ def model_summaries(identities, outcomes, groups, initial_scores):
         key = digest(identity)
         if key not in entries:
             entries[key] = dict(identity=deepcopy(identity), player_indices=[],
-                                appearances=0, total_score=0, net_points=0, ranks=[])
+                                appearances=0, total_score=0, net_points=0, ranks=[],
+                                seat_style_stats=[], group_ranks={}, group_nets={})
         entries[key]['player_indices'].append(index)
     complete_seeds = {g['seed'] for g in groups}
     for match in outcomes:
         if match['seed'] not in complete_seeds or match['status'] != 'complete':
             continue
+        match_style = match.get('style_stats')
+        seed = match['seed']
         for seat, index in enumerate(match['player_indices']):
             identity = identities[index]
             if identity['kind'] != 'model':
                 continue
             row = entries[digest(identity)]
+            net = match['scores'][seat] - initial_scores[seat]
             row['appearances'] += 1
             row['total_score'] += match['scores'][seat]
-            row['net_points'] += match['scores'][seat] - initial_scores[seat]
+            row['net_points'] += net
+            row['group_nets'].setdefault(seed, []).append(float(net))
             if match['ranks'] is not None:
-                row['ranks'].append(match['ranks'][seat])
+                r = match['ranks'][seat]
+                row['ranks'].append(r)
+                row['group_ranks'].setdefault(seed, []).append(r)
+            if isinstance(match_style, list) and seat < len(match_style) and isinstance(match_style[seat], dict):
+                row['seat_style_stats'].append(match_style[seat])
     result = []
     for row in entries.values():
         ranks = row.pop('ranks')
+        seat_style = row.pop('seat_style_stats')
+        group_ranks = row.pop('group_ranks')
+        group_nets = row.pop('group_nets')
         count = row['appearances']
-        row.update(mean_score=row['total_score'] / count if count else None,
-                   mean_net_points=row['net_points'] / count if count else None,
-                   mean_rank=sum(ranks) / len(ranks) if ranks else None)
+        rank_counts = [ranks.count(pos) for pos in range(1, 5)] if ranks else [0, 0, 0, 0]
+        avoid_fourth = (1.0 - (rank_counts[3] / len(ranks))) if ranks else None
+        rank_utils = [(3.0, 1.0, -1.0, -3.0)[r - 1] for r in ranks] if ranks else []
+        mean_util = (sum(rank_utils) / len(rank_utils)) if rank_utils else None
+        rank_group_means = [sum(vals) / len(vals) for vals in group_ranks.values() if vals]
+        net_group_means = [sum(vals) / len(vals) for vals in group_nets.values() if vals]
+        row.update(
+            mean_score=row['total_score'] / count if count else None,
+            mean_net_points=row['net_points'] / count if count else None,
+            mean_rank=sum(ranks) / len(ranks) if ranks else None,
+            rank_counts=rank_counts,
+            avoid_fourth_rate=avoid_fourth,
+            mean_rank_utility=mean_util,
+            style=aggregate_style_stats(seat_style, ranks=ranks or None) if seat_style else None,
+            seed_group_ci={
+                'mean_rank': seed_group_bootstrap_ci(rank_group_means),
+                'mean_net_points': seed_group_bootstrap_ci(net_group_means),
+            },
+        )
         result.append(row)
     return result
