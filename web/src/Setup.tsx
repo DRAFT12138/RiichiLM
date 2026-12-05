@@ -20,6 +20,12 @@ import { useLabels } from "./labels";
 import type { Cast } from "./cast";
 import { characterNames } from "./cast";
 
+const victoryArt = import.meta.glob<string>("./assets/illustrations/victory-*.webp", {
+  eager: true,
+  import: "default",
+});
+const characterVictoryArtwork = (id: number) => victoryArt[`./assets/illustrations/victory-${id}.webp`];
+
 function useCatalogOptions(catalog: Catalog) {
   const { t, locale } = useI18n();
   const checkpoints = useMemo(
@@ -274,43 +280,18 @@ export function Setup({
         </div>
 
         <div className={`lobby-table opponent-grid ${spectator ? "spectator-grid" : ""}`}>
-          {spectator ? (
-            <>
-              {renderSeatCard(0, "bottom")}
-              {renderSeatCard(1, "right")}
-              {renderSeatCard(2, "top")}
-              {renderSeatCard(3, "left")}
-            </>
-          ) : (
-            <>
-              {renderSeatCard(0, "right")}
-              {renderSeatCard(1, "top")}
-              {renderSeatCard(2, "left")}
-              <section className="human-seat-card seat-slot-bottom" data-seat={0}>
-                <div className="opponent-top">
-                  <span className={`bot-icon portrait-${cast.seats[0]}`} aria-hidden="true">
-                    <UserRound size={18} />
-                  </span>
-                  <div className="opponent-identity">
-                    <strong>{names[0]}</strong>
-                    <small>
-                      {t(characterNames[cast.seats[0]])} · {t("真人")}
-                    </small>
-                  </div>
-                  <span className="seat-marker is-dealer">{t("东")}</span>
-                </div>
-                <p className="human-seat-note">
-                  {t("真人起始东家 · 对局仅保留在当前页面，退出后重新开始")}
-                </p>
-              </section>
-            </>
-          )}
-
-          <div className="lobby-table-center">
-            <div className="lobby-table-crosshair" aria-hidden="true" />
+          <div className="lobby-hero-host">
+            <div className="lobby-hero-aura" aria-hidden="true" />
+            <img
+              key={cast.host}
+              className="lobby-host-standee"
+              src={characterVictoryArtwork(cast.host)}
+              alt=""
+              aria-hidden="true"
+            />
             <div className="lobby-guide">
               <span className={`welcome-character portrait-${cast.host}`} aria-hidden="true" />
-              <div>
+              <div className="lobby-guide-text">
                 <span className="lobby-guide-name">
                   {t(characterNames[cast.host])} · {t("牌馆向导")}
                 </span>
@@ -322,6 +303,40 @@ export function Setup({
                 </small>
               </div>
             </div>
+          </div>
+
+          <div className="lobby-roster">
+            {spectator ? (
+              <>
+                {renderSeatCard(0, "bottom")}
+                {renderSeatCard(1, "right")}
+                {renderSeatCard(2, "top")}
+                {renderSeatCard(3, "left")}
+              </>
+            ) : (
+              <>
+                <section className="human-seat-card seat-slot-bottom" data-seat={0}>
+                  <div className="opponent-top">
+                    <span className={`bot-icon portrait-${cast.seats[0]}`} aria-hidden="true">
+                      <UserRound size={18} />
+                    </span>
+                    <div className="opponent-identity">
+                      <strong>{names[0]}</strong>
+                      <small>
+                        {t(characterNames[cast.seats[0]])} · {t("真人")}
+                      </small>
+                    </div>
+                    <span className="seat-marker is-dealer">{t("东")}</span>
+                  </div>
+                  <p className="human-seat-note">
+                    {t("真人起始东家 · 对局仅保留在当前页面，退出后重新开始")}
+                  </p>
+                </section>
+                {renderSeatCard(0, "right")}
+                {renderSeatCard(1, "top")}
+                {renderSeatCard(2, "left")}
+              </>
+            )}
           </div>
         </div>
       </section>
