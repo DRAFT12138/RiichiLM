@@ -3,7 +3,7 @@ import { Volume2, VolumeX } from "lucide-react";
 import { useI18n } from "./i18n";
 import type { Table } from "./types";
 
-type Cue = "tile" | "turn" | "call" | "start" | "win" | "draw";
+type Cue = "tile" | "turn" | "call" | "riichi" | "start" | "win" | "draw";
 let context: AudioContext | undefined;
 let enabled = false;
 let volume = 0.35;
@@ -22,6 +22,11 @@ async function unlock() {
   if (!enabled || !("AudioContext" in window)) return;
   try { context ??= new AudioContext(); if (context.state === "suspended") await context.resume(); } catch { /* Unsupported devices keep the game playable. */ }
 }
+export function toggleSound() {
+  enabled = !enabled;
+  update();
+  if (enabled) void unlock().then(() => playCue("turn"));
+}
 /** Short original synthesized cues; no downloads and no autoplay before a gesture. */
 export function playCue(cue: Cue) {
   if (!enabled || !context || context.state !== "running" || document.hidden) return;
@@ -30,15 +35,16 @@ export function playCue(cue: Cue) {
     tile: [1180, 420],
     turn: [659.25, 880],
     call: [440, 659.25, 987.77],
+    riichi: [880, 1174.66, 1567.98],
     start: [392, 523.25, 659.25, 783.99],
     win: [523.25, 659.25, 783.99, 1046.5],
     draw: [440, 392, 329.63],
   };
   notes[cue].forEach((frequency, i) => {
     const oscillator = context!.createOscillator(), gain = context!.createGain();
-    const step = cue === "tile" ? 0.012 : cue === "turn" ? 0.08 : 0.095;
+    const step = cue === "tile" ? 0.012 : cue === "turn" ? 0.08 : cue === "riichi" ? 0.055 : 0.095;
     const time = context!.currentTime + i * step;
-    const duration = cue === "tile" ? 0.048 : cue === "win" ? 0.34 : 0.25;
+    const duration = cue === "tile" ? 0.048 : cue === "win" ? 0.34 : cue === "riichi" ? 0.22 : 0.25;
     oscillator.type = cue === "tile" ? (i === 0 ? "triangle" : "sine") : "sine";
     oscillator.frequency.setValueAtTime(frequency, time);
     if (cue === "tile") oscillator.frequency.exponentialRampToValueAtTime(frequency * 0.42, time + duration);
@@ -83,7 +89,11 @@ export function useTableSound(table: Table) {
     if (old.round_id !== table.round_id || old.state === "loading") { playCue("start"); return; }
     if (table.players?.some((p) => {
       const before = old.players?.find((entry) => entry.seat === p.seat);
-      return before && ((!before.riichi && p.riichi) || p.melds.length > before.melds.length);
+      return before && !before.riichi && p.riichi;
+    })) { playCue("riichi"); return; }
+    if (table.players?.some((p) => {
+      const before = old.players?.find((entry) => entry.seat === p.seat);
+      return before && p.melds.length > before.melds.length;
     })) { playCue("call"); return; }
     if (table.players?.some((p) => p.river.length > (old.players?.find((entry) => entry.seat === p.seat)?.river.length ?? p.river.length))) playCue("tile");
     if (!table.spectator && table.candidates?.length && !old.candidates?.length) playCue("turn");

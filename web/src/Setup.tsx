@@ -307,6 +307,7 @@ export function Setup({
           )}
 
           <div className="lobby-table-center">
+            <div className="lobby-table-crosshair" aria-hidden="true" />
             <div className="lobby-guide">
               <span className={`welcome-character portrait-${cast.host}`} aria-hidden="true" />
               <div>
@@ -361,6 +362,26 @@ export function Setup({
                 {t("恢复默认")}
               </button>
             )}
+          </div>
+          <div className="sampling-presets" role="group" aria-label={t("模型推理采样")}>
+            {[
+              { label: t("贪心"), temp: 0, topP: 0.9 },
+              { label: t("均衡"), temp: 0.7, topP: 0.9 },
+              { label: t("发散"), temp: 1.0, topP: 0.95 },
+            ].map((preset) => {
+              const active = Math.abs(temperature - preset.temp) < 0.001 && Math.abs(top_p - preset.topP) < 0.001;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className={`sampling-preset ${active ? "is-active" : ""}`}
+                  disabled={configLocked}
+                  onClick={() => setConfig((old) => ({ ...old, temperature: preset.temp, top_p: preset.topP }))}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
           </div>
           <div className="sampling-row">
             <label htmlFor="sampling-temperature">{t("温度 (Temperature)")}</label>

@@ -1,3 +1,4 @@
+import type { PointerEventHandler } from "react";
 import { useI18n, type Translator } from "./i18n";
 
 const artwork = import.meta.glob<string>("./assets/tiles/*.svg", {
@@ -44,9 +45,14 @@ export function Tile({
   sideways = false,
   onClick,
   onPreview,
+  onPointerDown,
   disabled = false,
   selected = false,
   dim = false,
+  tenpai = false,
+  consumeHighlight = false,
+  isNew = false,
+  dragOffsetY = 0,
 }: {
   tile?: string;
   small?: boolean;
@@ -55,9 +61,14 @@ export function Tile({
   sideways?: boolean;
   onClick?: () => void;
   onPreview?: (tile: string | null) => void;
+  onPointerDown?: PointerEventHandler<HTMLButtonElement>;
   disabled?: boolean;
   selected?: boolean;
   dim?: boolean;
+  tenpai?: boolean;
+  consumeHighlight?: boolean;
+  isNew?: boolean;
+  dragOffsetY?: number;
 }) {
   const { t, locale } = useI18n();
   const className = [
@@ -68,6 +79,10 @@ export function Tile({
     sideways && "sideways",
     selected && "selected",
     dim && "dim",
+    tenpai && !back && "tenpai-candidate",
+    consumeHighlight && !back && "consume-highlight",
+    isNew && "tile-new",
+    dragOffsetY < -4 && "dragging",
     tile?.endsWith("r") && "aka",
   ]
     .filter(Boolean)
@@ -89,6 +104,7 @@ export function Tile({
         />
       )}
       {!back && dora && <span className="tile-dora-glint" aria-hidden="true" />}
+      {!back && tenpai && <span className="tile-tenpai-dot" aria-hidden="true" />}
     </>
   );
   const label = back ? t("暗牌") : onClick ? t("打出 {tile}", { tile: tile || "" }) : tile;
@@ -96,11 +112,13 @@ export function Tile({
     <button
       type="button"
       className={className}
+      style={dragOffsetY < -4 ? { transform: `translateY(${dragOffsetY}px)` } : undefined}
       aria-label={label}
       aria-description={tileName(tile, t, locale)}
       title={tileName(tile, t, locale)}
       disabled={disabled}
       onClick={onClick}
+      onPointerDown={onPointerDown}
       onPointerEnter={() => tile && onPreview?.(tile)}
       onPointerLeave={() => onPreview?.(null)}
       onFocus={() => tile && onPreview?.(tile)}
@@ -114,6 +132,8 @@ export function Tile({
       aria-label={label}
       aria-description={back ? undefined : tileName(tile, t, locale)}
       title={back ? undefined : tileName(tile, t, locale)}
+      onPointerEnter={!back && tile && onPreview ? () => onPreview(tile) : undefined}
+      onPointerLeave={!back && tile && onPreview ? () => onPreview(null) : undefined}
     >
       {face}
     </span>

@@ -249,7 +249,7 @@ test("desktop spectator notes stay beside the table without covering the play ar
       expect(box.y, locator).toBeGreaterThanOrEqual(felt.y);
       expect(box.y + box.height, locator).toBeLessThanOrEqual(felt.y + felt.height);
     }
-    for (const element of await page.locator(".turn-status, .compact-seat-score, .seat-2, .self-info .melds, .table-center, .self-hand, .spectator-controls, .table-tools").all()) {
+    for (const element of await page.locator(".turn-status, .compact-seat-score, .seat-2, .self-melds, .table-center, .table-hud, .self-hand, .spectator-controls, .table-tools").all()) {
       const a = (await element.boundingBox())!;
       for (const river of await page.locator(".river").all()) {
         const b = (await river.boundingBox())!;
@@ -1102,7 +1102,7 @@ test("floating controls fit desktop and mobile without covering hand, rivers or 
       .all()) {
       const active = (await control.boundingBox())!;
       for (const river of await page
-        .locator(".river, .self-info .melds, .self-info .meld-source")
+        .locator(".river, .self-melds, .self-melds .meld-source")
         .all()) {
         const box = (await river.boundingBox())!;
         const overlaps =
@@ -1169,21 +1169,29 @@ test("round information stays readable and clear of the rivers in each language"
       await page.locator(".table-tools .language-switcher select").selectOption(locale);
       await expect(page.locator("html")).toHaveAttribute("lang", locale);
       const dimensions = await page.evaluate(() => {
+        const hud = document.querySelector(".table-hud")!.getBoundingClientRect();
         const center = document.querySelector(".table-center")!.getBoundingClientRect();
-        return [...document.querySelectorAll(".round-label, .round-counters, .dora-label, .dora-tiles, .remaining")].map((element) => {
-          const box = element.getBoundingClientRect();
-          return { left: box.left - center.left, right: center.right - box.right, top: box.top - center.top, bottom: center.bottom - box.bottom, scroll: element.scrollWidth - element.clientWidth };
-        });
+        const checkInside = (container: DOMRect, selector: string) =>
+          [...document.querySelectorAll(selector)].map((element) => {
+            const box = element.getBoundingClientRect();
+            return { left: box.left - container.left, right: container.right - box.right, top: box.top - container.top, bottom: container.bottom - box.bottom, scroll: element.scrollWidth - element.clientWidth };
+          });
+        return [
+          ...checkInside(hud, ".table-hud .round-label, .table-hud .round-counters, .table-hud .dora-label, .table-hud .dora-tiles"),
+          ...checkInside(center, ".table-center .remaining"),
+        ];
       });
       for (const box of dimensions) {
         expect(Math.min(box.left, box.right, box.top, box.bottom), `${width}px ${locale}`).toBeGreaterThanOrEqual(0);
         expect(box.scroll, `${width}px ${locale}`).toBeLessThanOrEqual(0);
       }
-      const center = (await page.locator(".table-center").boundingBox())!;
-      for (const river of await page.locator(".river").all()) {
-        const box = (await river.boundingBox())!;
-        const overlaps = center.x < box.x + box.width && center.x + center.width > box.x && center.y < box.y + box.height && center.y + center.height > box.y;
-        expect(overlaps, `${width}px ${locale}: ${await river.getAttribute("class")}`).toBe(false);
+      for (const panel of await page.locator(".table-hud, .table-center").all()) {
+        const pBox = (await panel.boundingBox())!;
+        for (const river of await page.locator(".river").all()) {
+          const box = (await river.boundingBox())!;
+          const overlaps = pBox.x < box.x + box.width && pBox.x + pBox.width > box.x && pBox.y < box.y + box.height && pBox.y + pBox.height > box.y;
+          expect(overlaps, `${width}px ${locale}: ${await panel.getAttribute("class")} overlaps ${await river.getAttribute("class")}`).toBe(false);
+        }
       }
     }
   }
@@ -1405,4 +1413,125 @@ test("all thirteen character result illustrations are bundled and load locally",
     expect(url, `missing illustration for ${characterNames[id]}`).toBeTruthy();
     expect((await page.request.get(url!)).ok()).toBe(true);
   }
+});
+
+test("fullscreen table fills desktop viewports without overflow and keeps HUD clear", async ({ page }) => {
+  await openFixture(page, snapshot());
+  await expect(page.getByRole("button", { name: "全屏显示" })).toBeVisible();
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    const felt = (await page.locator(".felt-table").boundingBox())!;
+    expect(felt.width).toBeGreaterThanOrEqual(width - 20);
+    expect(felt.height).toBeGreaterThanOrEqual(height - 20);
+    expect(await page.locator("body").evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(await page.locator("html").evaluate((el) => el.scrollHeight)).toBeLessThanOrEqual(height);
+  }
+});
+
+test("double-click discard mode selects first, submits on second click, and persists", async ({ page }) => {
+  const { actions } = await openFixture(page, snapshot());
+  await page.getByRole("button", { name: "牌桌设置" }).click();
+  await page.getByRole("button", { name: "双击确认" }).click();
+  await page.getByRole("button", { name: "牌桌设置" }).click();
+  const tile = page.getByRole("button", { name: "打出 5pr", exact: true });
+  await tile.click();
+  expect(actions).toHaveLength(0);
+  await expect(tile).toHaveClass(/selected/);
+  await tile.click();
+  await expect.poll(() => actions).toEqual(["discard"]);
+  await page.reload();
+  await page.locator(".start-button").click();
+  await expect(page.locator(".self-hand")).toBeVisible();
+  await page.getByRole("button", { name: "牌桌设置" }).click();
+  await expect(page.getByRole("button", { name: "双击确认" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("tenpai wait and furiten preview computes legal waits and remaining tile counts", async ({ page }) => {
+  const table = snapshot([
+    { id: "cut-e", kind: "A_DISCARD", args: ["TILE_E", "TSUMOGIRI"] },
+    { id: "cut-1m", kind: "A_DISCARD", args: ["TILE_1m", "TEDASHI"] },
+  ]);
+  table.players![0].hand = ["1m", "2m", "3m", "4m", "5m", "6m", "2p", "3p", "4p", "6s", "7s", "8s", "8s"];
+  table.players![0].drawn = "E";
+  table.players![0].river = [{ tile: "5s", tsumogiri: false, riichi: false, called: false }];
+  table.players![1].river = [{ tile: "8s", tsumogiri: false, riichi: false, called: false }];
+  await openFixture(page, table);
+  const cutE = page.getByRole("button", { name: "打出 E", exact: true });
+  await expect(cutE).toHaveClass(/tenpai-candidate/);
+  await cutE.hover();
+  const preview = page.locator(".wait-preview");
+  await expect(preview).toBeVisible();
+  await expect(preview).toContainText("振听");
+  await expect(preview.locator("[aria-label='5s']")).toBeVisible();
+  await expect(preview.locator("[aria-label='8s']")).toBeVisible();
+  await expect(preview).toContainText("剩 1");
+
+  // Also verify seven pairs (chiitoitsu) wait calculation
+  table.players![0].hand = ["1m", "1m", "2m", "2m", "3m", "3m", "4p", "4p", "5p", "5p", "6s", "6s", "9p"];
+  table.players![0].drawn = "E";
+  table.players![0].river = [];
+  table.revision++;
+  table.view_version++;
+  await expect(preview).toHaveCount(0);
+  await expect(cutE).toHaveClass(/tenpai-candidate/);
+  await page.locator(".table-center").hover();
+  await cutE.hover();
+  await expect(preview).not.toContainText("振听");
+  await expect(preview.locator("[aria-label='9p']")).toBeVisible();
+  await expect(preview).toContainText("剩 3");
+
+  await page.getByRole("button", { name: "牌桌设置" }).click();
+  await page.getByRole("group", { name: "听牌与待牌提示" }).getByRole("button", { name: "关闭" }).click();
+  await expect(cutE).not.toHaveClass(/tenpai-candidate/);
+  await expect(preview).toHaveCount(0);
+});
+
+test("quick auto-toggles respect no-call, auto-win and auto-tsumogiri safely", async ({ page }) => {
+  const table = snapshot([
+    { id: "pon", kind: "A_PON", args: ["SHIMOCHA", "TILE_5p", "TILE_5p", "TILE_5pr"] },
+    pass,
+  ]);
+  table.response_window = true;
+  table.response_trigger = { source: 1, tile: "5p", kind: "discard" };
+  const { actions } = await openFixture(page, table);
+  await page.getByRole("button", { name: "不鸣", exact: true }).click();
+  await expect.poll(() => actions).toEqual(["pass"]);
+
+  // Auto-win overrides no-call when Ron is available
+  table.candidates = [
+    { id: "ron", kind: "A_RON", args: ["SHIMOCHA", "TILE_5p"] },
+    pass,
+  ];
+  table.revision++;
+  table.view_version++;
+  await expect(page.getByRole("button", { name: "荣和下家的 5p" })).toBeVisible();
+  expect(actions).toEqual(["pass"]);
+  await page.getByRole("button", { name: "自动和牌", exact: true }).click();
+  await expect.poll(() => actions).toEqual(["pass", "ron"]);
+
+  // Auto-tsumogiri submits TSUMOGIRI when no win/riichi/kan exists
+  table.response_window = false;
+  table.response_trigger = null;
+  table.candidates = [
+    { id: "tedashi", kind: "A_DISCARD", args: ["TILE_5pr", "TEDASHI"] },
+    { id: "tsumo-cut", kind: "A_DISCARD", args: ["TILE_9s", "TSUMOGIRI"] },
+  ];
+  table.revision++;
+  table.view_version++;
+  await expect(page.getByRole("button", { name: "打出 9s", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "自动摸切", exact: true }).click();
+  await expect.poll(() => actions).toEqual(["pass", "ron", "tsumo-cut"]);
+});
+
+test("two-tab help drawer switches between shortcuts and table info", async ({ page }) => {
+  const table = snapshot();
+  table.temperature = 0.7;
+  table.top_p = 0.9;
+  table.timings = { load_seconds: 1.23, last_decision_seconds: 0.45, peak_rss_mib: 512 };
+  await openFixture(page, table);
+  await page.getByRole("button", { name: "操作说明" }).click();
+  await expect(page.locator(".shortcut-grid")).toBeVisible();
+  await page.getByRole("tab", { name: "牌桌与模型" }).click();
+  await expect(page.locator(".table-info-list")).toContainText("T=0.7 · Top-P=0.9");
+  await expect(page.locator(".table-info-list")).toContainText("512 MiB");
 });
