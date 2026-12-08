@@ -13,6 +13,7 @@ import uuid
 from mahjong.contracts import MahjongError
 from mahjong.arena.llm import load_llm_configs
 from mahjong.arena.memory import validate_gpu_memory_gib
+from mahjong.arena.mjai_bot import load_mjai_bot_configs
 from mahjong.inference.sampling import (
     DEFAULT_INFERENCE_TEMPERATURE,
     DEFAULT_INFERENCE_TOP_P,
@@ -44,6 +45,7 @@ class Session:
         load_timeout=300,
         decision_timeout=120,
         llm_config=None,
+        mjai_bot_config=None,
         temperature=DEFAULT_INFERENCE_TEMPERATURE,
         top_p=DEFAULT_INFERENCE_TOP_P,
         worker=worker_entry,
@@ -57,6 +59,7 @@ class Session:
         self.gpu_memory_gib = validate_gpu_memory_gib(gpu_memory_gib)
         self.catalog = Catalog(models_root, weights_root=weights_root)
         self.llm_configs = load_llm_configs(llm_config)
+        self.mjai_bot_configs = load_mjai_bot_configs(mjai_bot_config)
         self.device, self.lease_seconds = device, lease_seconds
         self.load_timeout, self.decision_timeout = load_timeout, decision_timeout
         self.worker = worker
@@ -65,6 +68,9 @@ class Session:
         self.generation = 0
         self.retired_pages = set()
         self.table = None
+        self.table_mjai_jsonl = None
+        self.table_mjai_mode = None
+        self.on_page_reset = None
         self.spectator_views = ()
         self.process = self.connection = None
         self.requests = {}
@@ -104,11 +110,15 @@ class Session:
                 "页面已过期，请刷新",
             )
             self._stop()
+            if callable(self.on_page_reset):
+                self.on_page_reset()
             if self.page:
                 self.retired_pages.add(self.page)
             self.page = page_id
             self.generation += 1
             self.table = None
+            self.table_mjai_jsonl = None
+            self.table_mjai_mode = None
             self.requests = {}
             self.retired_create_ids = set()
             self.active_create_id = None
@@ -188,8 +198,14 @@ class Session:
                     resolved.append(dict(kind="llm", config=asdict(self.llm_configs[item])))
                 elif item.startswith("llm:"):
                     raise MahjongError("CONFIG_INVALID", "LLM 策略未配置，请检查服务启动参数")
+                elif item in self.mjai_bot_configs:
+                    resolved.append(dict(kind="mjai_bot", config=asdict(self.mjai_bot_configs[item])))
+                elif item.startswith("mjai:"):
+                    raise MahjongError("CONFIG_INVALID", "MJAI Bot 策略未配置，请检查服务启动参数")
                 else:
                     resolved.append(self.catalog.resolve(item))
+            self.table_mjai_jsonl = None
+            self.table_mjai_mode = None
             config = dict(mode=mode, opponents=resolved, spectator=spectator, seed=secrets.randbits(32),
                           gpu_memory_gib=self.gpu_memory_gib,
                           temperature=effective_temp, top_p=effective_top_p)
@@ -305,8 +321,22 @@ class Session:
                 self.retired_create_ids.add(self.active_create_id)
                 self.active_create_id = None
             self.table = None
+            self.table_mjai_jsonl = None
+            self.table_mjai_mode = None
             self.requests = {}
             return dict(status="closed")
+
+    def export_mjai(self, page_id):
+        with self.lock:
+            self._owner(page_id)
+            if self.table_mjai_jsonl is None:
+                raise MahjongError("STALE_DECISION", "当前对局尚未结束，不能导出牌谱")
+            finished = bool(self.table and self.table.get("state") == "finished")
+            return dict(
+                mjai_jsonl=self.table_mjai_jsonl,
+                mode=self.table_mjai_mode or "hanchan",
+                finished=finished,
+            )
 
     def _failed(self, error):
         self.table.update(
@@ -316,6 +346,8 @@ class Session:
             busy=False,
             view_version=self.table["view_version"] + 1,
         )
+        self.table_mjai_jsonl = None
+        self.table_mjai_mode = None
         self._stop()
 
     def _receive(self, message):
@@ -333,6 +365,9 @@ class Session:
                 view_version=version,
                 busy=self.pending is not None,
             )
+            if "mjai_jsonl" in message:
+                self.table_mjai_jsonl = message["mjai_jsonl"]
+                self.table_mjai_mode = table.get("mode")
             timeout = message.get("timeout")
             self.deadline = None if timeout is None else time.monotonic() + timeout
         elif kind in ("ack", "rejected"):

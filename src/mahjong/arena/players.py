@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import random
 import time
-from typing import Protocol
+from typing import Any, Protocol
 
 from mahjong.contracts import MahjongError
 from mahjong.inference.sampling import (
@@ -22,9 +22,9 @@ def check_deadline(deadline, cancel=None):
 
 @dataclass(frozen=True)
 class PlayerChoice:
-    key: object
+    key: Any
     execution_ref: str | None = None
-    generation: object = None
+    generation: Any = None
     summary: str | None = None
 
 
@@ -44,7 +44,8 @@ class RandomPlayer:
 class ModelPlayer:
     """Preserve the checkpoint policy's generated-action binding and probabilities."""
 
-    def __init__(self, policy, *, seed=0, memory_budget=None,
+    def __init__(self, policy, *, seed=0, memory_budget=None, submit_infer=None,
+                 table_id=0, seat=0, actor_index=0,
                  temperature=DEFAULT_INFERENCE_TEMPERATURE,
                  top_p=DEFAULT_INFERENCE_TOP_P):
         import torch
@@ -55,21 +56,43 @@ class ModelPlayer:
         self.generator = torch.Generator(device="cpu").manual_seed(seed)
         self.prefix_cache = PrefixCache()
         self.memory_budget = memory_budget
+        self._submit_infer = submit_infer
+        self._table_id = table_id
+        self._seat = seat
+        self._actor_index = actor_index
         if memory_budget is not None:
             memory_budget.register(self.prefix_cache)
 
     def choose(self, view, *, deadline, cancel=None):
         from mahjong.inference.policy import DecodeOptions
 
-        if self.memory_budget is not None:
-            self.memory_budget.refresh()
         options = DecodeOptions(
             strategy="categorical",
             temperature=self.temperature,
             top_p=self.top_p,
         )
+        request = self.policy.prepare(view)
+        if self._submit_infer is not None:
+            from mahjong.arena.batched_eval import InferenceWorkItem
+
+            check_deadline(deadline, cancel)
+            item = InferenceWorkItem(
+                table_id=self._table_id,
+                seat=self._seat,
+                actor_index=self._actor_index,
+                policy=self.policy,
+                request=request,
+                options=options,
+                generator=self.generator,
+                deadline_monotonic=deadline,
+            )
+            result = self._submit_infer([item])[0]
+            return PlayerChoice(view.key, generation=result)
+
+        if self.memory_budget is not None:
+            self.memory_budget.refresh()
         result = self.policy.generate(
-            self.policy.prepare(view), options=options,
+            request, options=options,
             generator=self.generator, deadline_monotonic=deadline, cancel=cancel,
             prefix_cache=self.prefix_cache if self.memory_budget is not None else None,
         )

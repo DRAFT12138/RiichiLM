@@ -27,7 +27,7 @@ class ArenaDecisionBridge(ContextDecisionBridge):
         from mahjong.tokenizer.policy_context import CONTEXT_SCHEMA, LEGACY_SCHEMA
         kinds, bindings, schemas = [], [], []
         for kind, model in controllers:
-            if kind not in ('human', 'random', 'model', 'llm') or ((kind == 'model') != (model is not None)):
+            if kind not in ('human', 'random', 'model', 'llm', 'mjai_bot') or ((kind == 'model') != (model is not None)):
                 fail('CONTRACT_MISMATCH', 'invalid controller binding')
             actor_ref = (
                 model.source.get('actor_ref')
@@ -38,7 +38,7 @@ class ArenaDecisionBridge(ContextDecisionBridge):
             bindings.append((None if model is None else model.binding_digest, actor_ref))
             schemas.append(
                 CONTEXT_SCHEMA
-                if kind == 'llm'
+                if kind in ('llm', 'mjai_bot')
                 else LEGACY_SCHEMA
                 if model is None
                 else model.input_schema

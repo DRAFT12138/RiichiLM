@@ -12,6 +12,7 @@ from mahjong.contracts import MahjongError
 from mahjong.arena.bridge import ArenaDecisionBridge as WebDecisionBridge, profile_for
 from mahjong.arena.llm import LLMConfig, LLMPlayer, plain
 from mahjong.arena.loop import DecisionLoop
+from mahjong.arena.mjai_bot import MjaiBotConfig, MjaiBotPlayer
 from mahjong.arena.players import ModelPlayer, RandomPlayer, load_model_policy
 from mahjong.arena.memory import ModelMemoryBudget
 from mahjong.inference.sampling import (
@@ -53,6 +54,10 @@ class TableEngine:
             if item.get("kind") == "llm":
                 controllers.append(("llm", None))
                 players.append(LLMPlayer(LLMConfig(**item["config"]), explain=self.spectator))
+                continue
+            if item.get("kind") == "mjai_bot":
+                controllers.append(("mjai_bot", None))
+                players.append(None)  # initialized below with self.bridge
                 continue
             key = (item["path"], item["manifest_hash"])
             if key not in cache:
@@ -105,6 +110,14 @@ class TableEngine:
                         "big",
                     )
                 )
+            elif kind_p == "mjai_bot":
+                bot_item = self.controller_items[p]
+                players[p] = MjaiBotPlayer(
+                    MjaiBotConfig(**bot_item["config"]),
+                    bridge=self.bridge,
+                    seat=p,
+                    explain=self.spectator,
+                )
         self.players = players
         self.loop = DecisionLoop(self.bridge, players, decision_timeout=decision_timeout,
                                  on_thinking=self._thinking, on_decision=self._record_decision)
@@ -124,7 +137,7 @@ class TableEngine:
                     if model is None
                     else model.source["checkpoint_id"],
                     identity=None
-                    if item is None or kind == "llm"
+                    if item is None or kind in ("llm", "mjai_bot")
                     else {
                         k: item[k]
                         for k in (
@@ -136,8 +149,12 @@ class TableEngine:
                             "state_sha256",
                         )
                     },
-                    name=item["config"]["name"] if kind == "llm" else None,
-                    model=item["config"]["model"] if kind == "llm" else None,
+                    name=item["config"]["name"] if kind in ("llm", "mjai_bot") else None,
+                    model=(
+                        item["config"]["protocol"]
+                        if kind == "mjai_bot"
+                        else (item["config"]["model"] if kind == "llm" else None)
+                    ),
                     sampling="categorical" if kind == "model" else "uniform" if kind == "random" else None,
                     temperature=self.temperature if kind == "model" else None,
                     top_p=self.top_p if kind == "model" else None,
@@ -177,11 +194,25 @@ class TableEngine:
                 )
                 for seat in range(4)
             ]
+        if self.status == "finished" or (self.spectator and self.status == "round_result"):
+            mjai_events = self.bridge.export_mjai_log()
+            message["mjai_jsonl"] = (
+                "\n".join(json.dumps(ev, ensure_ascii=False, separators=(",", ":")) for ev in mjai_events) + "\n"
+            )
         self.emit(message)
         return table
 
+    def close(self):
+        for player in getattr(self, "players", ()):
+            close_fn = getattr(player, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+
     def _thinking(self, seat):
-        if self.controllers[seat][0] in ("model", "llm"):
+        if self.controllers[seat][0] in ("model", "llm", "mjai_bot"):
             self.publish(thinking=seat)
 
     def _record_decision(self, view, choice, result):
@@ -200,6 +231,7 @@ class TableEngine:
             summary=summary,
             summary_source=(
                 "model_summary" if kind == "llm" and summary
+                else "bot_summary" if kind == "mjai_bot" and summary
                 else "random_policy" if kind == "random"
                 else None
             ),
@@ -329,4 +361,6 @@ def run_worker(connection, config, device, decision_timeout):
         # No omniscient state or traceback in IPC/browser errors.
         connection.send(dict(type="failed", error=str(exc)))
     finally:
+        if engine is not None:
+            engine.close()
         connection.close()

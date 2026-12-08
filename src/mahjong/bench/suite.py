@@ -21,12 +21,12 @@ __all__ = [
 
 SUITE_PROFILES: dict[str, dict[str, Any]] = {
     'fast': {
-        'description': '日常快速验证（strength_claim=False）',
+        'description': '日常快速验证（约 3-5 分钟，strength_claim=False）',
         'offline_max_samples': 2000,
         'paired_seed_groups': 16,
     },
     'standard': {
-        'description': '阶段里程碑评估（strength_claim=False）',
+        'description': '阶段里程碑评估（约 20-40 分钟，strength_claim=False）',
         'offline_max_samples': 10000,
         'paired_seed_groups': 64,
     },
@@ -200,13 +200,14 @@ def run_bench_suite(
     nanikiru_dir: str | Path | None = None,
     corpus_dir: str | Path | None = None,
     source_prefix: str | None = None,
+    mjai_dir: str | Path | None = None,
     skip_nanikiru: bool = False,
     skip_efficiency: bool = False,
     skip_offline: bool = False,
     skip_paired: bool = False,
     cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
-    """Run configured benchmarks for candidate (and optional baseline) and render Evaluation Card."""
+    """Run all configured benchmarks for candidate (and optional baseline) and render Evaluation Card."""
     if profile not in SUITE_PROFILES:
         raise MahjongError('CONFIG_INVALID', f'未知预设 profile={profile!r}，可选: {", ".join(SUITE_PROFILES)}')
     cfg = SUITE_PROFILES[profile]
@@ -239,17 +240,28 @@ def run_bench_suite(
         )
         report_paths.append(out_dir / 'efficiency' / 'report.json')
 
-    if not skip_offline and corpus_dir is not None and Path(corpus_dir).is_dir():
-        run_offline_benchmark(
-            models_for_static,
-            corpus_dir=corpus_dir,
-            source_prefix=source_prefix,
-            max_samples=cfg['offline_max_samples'],
-            output_dir=out_dir / 'offline',
-            device=device,
-            cancel=cancel,
-        )
-        report_paths.append(out_dir / 'offline' / 'report.json')
+    if not skip_offline:
+        if mjai_dir is not None:
+            run_offline_benchmark(
+                models_for_static,
+                mjai_dir=mjai_dir,
+                max_samples=cfg['offline_max_samples'],
+                output_dir=out_dir / 'offline',
+                device=device,
+                cancel=cancel,
+            )
+            report_paths.append(out_dir / 'offline' / 'report.json')
+        elif corpus_dir is not None and Path(corpus_dir).is_dir() and (Path(corpus_dir) / 'dataset.json').is_file():
+            run_offline_benchmark(
+                models_for_static,
+                corpus_dir=corpus_dir,
+                source_prefix=source_prefix,
+                max_samples=cfg['offline_max_samples'],
+                output_dir=out_dir / 'offline',
+                device=device,
+                cancel=cancel,
+            )
+            report_paths.append(out_dir / 'offline' / 'report.json')
 
     if not skip_paired and baseline is not None:
         run_paired_benchmark(

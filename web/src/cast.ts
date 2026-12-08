@@ -9,6 +9,9 @@ export const characterNames = [
   "青羽", "桃香", "小葵",
 ];
 
+/** Curated host whitelist for consistent art direction and modest framing in the lobby. */
+export const lobbyHostIds: readonly number[] = [0, 1, 2, 3, 7, 8, 9, 11, 12];
+
 export function randomCast(previous?: Cast, random: () => number = Math.random): Cast {
   const pool = characterNames.map((_, id) => id);
   for (let i = pool.length - 1; i > 0; i--) {
@@ -20,6 +23,6 @@ export function randomCast(previous?: Cast, random: () => number = Math.random):
   if (previous && seats.every((seat, i) => seat === previous.seats[i])) {
     seats.push(seats.shift()!);
   }
-  const choices = characterNames.map((_, id) => id).filter((id) => id !== previous?.host);
+  const choices = lobbyHostIds.filter((id) => id !== previous?.host);
   return { host: choices[Math.floor(random() * choices.length)], seats };
 }

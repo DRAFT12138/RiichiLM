@@ -49,7 +49,7 @@ def default_label_for_spec(arena_spec: str) -> str:
     if ':' not in arena_spec:
         return arena_spec
     kind, rest = arena_spec.split(':', 1)
-    if kind == 'llm':
+    if kind in ('llm', 'mjai'):
         return f'{kind}:{rest}'
     p = Path(rest)
     return p.name or rest
@@ -76,10 +76,10 @@ def parse_model_spec(raw: str) -> ParsedSpec:
     if ':' not in body:
         raise MahjongError(
             'CONFIG_INVALID',
-            f'玩家/模型规格须为 weights:<文件>、checkpoint:<目录>、actor:<目录>、llm:<id> 或 random: {raw}',
+            f'玩家/模型规格须为 weights:<文件>、checkpoint:<目录>、actor:<目录>、mjai:<id>、llm:<id> 或 random: {raw}',
         )
     kind, target = body.split(':', 1)
-    if kind not in ('weights', 'checkpoint', 'actor', 'llm') or not target:
+    if kind not in ('weights', 'checkpoint', 'actor', 'mjai', 'llm') or not target:
         raise MahjongError('CONFIG_INVALID', f'不支持的模型规格: {raw}')
 
     if kind in ('weights', 'checkpoint', 'actor'):

@@ -106,6 +106,10 @@ def main():
     parser.add_argument('--seeds', type=int, nargs='+', help='默认随机生成新种子；数量须为 games/4')
     parser.add_argument('--device', choices=['cpu', 'cuda:0'], default=None)
     parser.add_argument('--gpu-memory-gib', type=float, default=16.)
+    parser.add_argument('--num-tables', type=int, default=None, help='并发牌桌数；默认 GPU 自动按显存预算选择')
+    parser.add_argument('--max-batch-size', type=int, default=None, help='单次 GPU 推理最大批大小；默认自动')
+    parser.add_argument('--batch-wait-ms', type=float, default=2.0, help='跨桌合批等待窗口（毫秒）')
+    parser.add_argument('--env-workers', type=int, default=None, help='CPU 规则环境子进程数；0 为单进程线程，默认自动')
     parser.add_argument('--temperature', type=float, default=DEFAULT_INFERENCE_TEMPERATURE,
                         help=f'本地模型推理温度 [0, 2]（0 为贪心），默认 {DEFAULT_INFERENCE_TEMPERATURE}')
     parser.add_argument('--top-p', type=float, default=DEFAULT_INFERENCE_TOP_P,
@@ -167,7 +171,12 @@ def main():
     options = SimpleNamespace(players=[f'weights:{p.resolve()}' for p in [candidate, *opponents]],
                               llm_config=None, mode='hanchan', device=device,
                               gpu_memory_gib=args.gpu_memory_gib,
-                              temperature=temperature, top_p=top_p,
+                              num_tables=args.num_tables,
+                              max_batch_size=args.max_batch_size,
+                              batch_wait_ms=args.batch_wait_ms,
+                              env_workers=args.env_workers,
+                              temperature=temperature,
+                              top_p=top_p,
                               seeds=seeds, rotate=True,
                               decision_timeout=args.decision_timeout, max_windows=args.max_windows,
                               output=str(directory / 'report.json'))
@@ -176,12 +185,14 @@ def main():
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda *_: stopped.set())
     outcomes = []
+    match_lock = threading.Lock()
 
     def on_match(outcome, identities):
-        with (directory / 'matches.jsonl').open('a') as stream:
-            stream.write(json.dumps(outcome, ensure_ascii=False, allow_nan=False) + '\n')
-        outcomes.append(outcome)
-        save_statistics(directory, outcomes, identities)
+        with match_lock:
+            with (directory / 'matches.jsonl').open('a') as stream:
+                stream.write(json.dumps(outcome, ensure_ascii=False, allow_nan=False) + '\n')
+            outcomes.append(outcome)
+            save_statistics(directory, outcomes, identities)
 
     return evaluate_cli(options, cancel=stopped.is_set, on_match=on_match)
 

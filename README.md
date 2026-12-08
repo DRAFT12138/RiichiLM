@@ -30,14 +30,15 @@ For learning and research. Training data, evaluation datasets, and private game 
 | **Reuse shared context** | Up to eight decisions share a training trunk within the same round and view. Eligible GPU BF16 runs use compiled layers, fused Adam, merged projections, and CPU lookahead. |
 | **Train on one GPU** | The default 101.48M-parameter model trains on a single GPU. A measured BF16 training sample peaked at 4.12 GiB allocated / 6.45 GiB reserved; see the reference setup and throughput below. |
 | **Resume the actual run** | Checkpoints retain model, optimizer, RNG, progress, and data cursor. RL supports READY/PREPARED round boundaries and recomputation of interrupted work. |
-| **See the policy play** | Kyoto dark-lacquer & jade React/TypeScript arena for human vs AI and four-AI spectating, with dedicated Lobby and Model Library views. Mix local NTP checkpoints, custom `.pt` weights, external LLMs, and random players independently per seat or fill all seats at once, tune `temperature` and `top-p` sampling, and monitor live table preview, turn sounds, and GPU/CPU device status. |
-| **An arena in three languages** | English, Simplified Chinese, and Japanese with persistent manual switching, plus dora glints, last-discard highlight, tsumogiri contrast, relative sideways melds, score-diff view (`D` or click center plate), hover tile counts (`x/4`), call cut-in banners, and full keyboard/spectator controls. |
+| **See the policy play** | Kyoto dark-lacquer & jade React/TypeScript arena for human vs AI and four-AI spectating, featuring a Moonlit Parlor lobby with a 4-seat table diagram, Model Library, **Paipu Review**, and **Benchmarks** tabs. Mix local NTP checkpoints, custom `.pt` weights, external LLMs, external `mjai:<id>` bots, and random players independently per seat or fill all seats at once, tune `temperature` and `top-p` sampling, and inspect live moves, tenpai/wait & furiten hints, and turn sounds. |
+| **An arena in three languages** | English, Simplified Chinese, and Japanese with persistent manual switching, fullscreen `100dvh` table layout, dora glints, last-discard highlight, tsumogiri contrast, relative sideways melds, score-diff view (`D` or click center plate), hover tile counts (`x/4`), call cut-in banners, and full keyboard/spectator controls. |
+| **Review & benchmark offline** | Replay MJAI logs or Tenhou JSON (`mahjong review`, `mahjong review-convert`) for exact legal-distribution diagnostics and side-by-side two-model TV/JS divergence comparison, run the 4-axis `mahjong bench` suite, and interoperate with external MJAI harnesses via `mahjong serve-mjai`. |
 
 ## A look at the arena
 
 ![RiichiLM lobby](assets/screenshots/lobby-en.png)
 
-Choose a single round, East-only game, or hanchan, switch between playing as East or watching four AIs, preview the mini table, and assign policies per seat or across all seats. Illustrated characters are cosmetic; policies are selected independently, and no account is needed for the local arena.
+Choose a single round, East-only game, or hanchan, switch between playing as East or watching four AIs, assign policies per seat or across all seats on the four-wind table diagram, and switch to Model Library, Paipu Review, or Benchmarks from the top bar. Illustrated characters are cosmetic; policies are selected independently, and no account is needed for the local arena.
 
 ![RiichiLM AI spectator table](assets/screenshots/spectator-en.png)
 
@@ -66,9 +67,9 @@ Once you have supplied all required inputs:
   --device cpu --output outputs/rl
 ```
 
-`training.max_updates` is an **absolute total**, including on resume. New pretraining defaults to GPU BF16; `runtime.device=cpu runtime.precision=32-true` selects CPU FP32 for a suitable small configuration. Full resume preserves the saved precision/device and requires compatible model, data, configuration, and state formats. Changing the runtime environment may change numerical results.
+`training.max_updates` is an **absolute total**, including on resume. New pretraining defaults to GPU BF16; `runtime.device=cpu runtime.precision=32-true` selects CPU FP32 for a suitable small configuration. Full resume preserves the saved precision/device and requires compatible model, data, configuration, and state formats. Changing the runtime environment may change numerical results. For pretraining diagnostics, pass `observability.internal_health_level=basic` or `sampled` (default: `off`) to log gradient norms, parameter update magnitudes, legal-token entropy, and layer activation statistics.
 
-RL initialization currently requires your compatible NTP checkpoint **and its corresponding processed training corpus** for identity verification. An arbitrary standalone Actor file is not an interchangeable initialization input. The Web model picker and `arena-evaluate` currently load NTP checkpoints and custom `.pt`/`.pth` weights, not RL Actor snapshots.
+RL initialization currently requires your compatible NTP checkpoint **and its corresponding processed training corpus** for identity verification. An arbitrary standalone Actor file is not an interchangeable initialization input. CLI `arena-evaluate` and `mahjong bench` can load read-only RL Actor snapshots via `actor:<directory>`, whereas the Web model picker currently loads NTP checkpoints and custom `.pt`/`.pth` weights only.
 
 ### Reference hardware and compute throughput
 
@@ -130,7 +131,7 @@ Web and CLI model players keep separate prefix KV caches for each seat, reuse ma
 
 For custom Qwen3 policy weights, place `.pt` or `.pth` files directly in `weights/` and refresh the model list, or pass `--weights-root /path/to/weights`. To try the released base models, download `riichilm-base-1m.pt` (or `riichilm-base-500k.pt`) from [Hugging Face](https://huggingface.co/Draft12138/RiichiLM-Base) into `weights/` (`hf download Draft12138/RiichiLM-Base riichilm-base-1m.pt --local-dir weights`). This entry accepts training `state.pt`, inference exports and plain state dictionaries without run metadata, training data or fingerprint checks; model tensors must fit the network. Plain state dictionaries default to the current v2 input, 8,192-token context and RoPE theta 1,000,000; override these with a same-stem `.json` model configuration. Export a smaller file without optimizer or recovery state using `.venv/bin/python -m mahjong export-weights --checkpoint /path/to/state.pt --output weights/my-policy.pt`; tensor precision and the original file are preserved.
 
-Run four AI players without a browser using `arena-evaluate`. Players accept `weights:<file>`, `checkpoint:<directory>`, `actor:<directory>`, `llm:<id>`, or `random`. GPU models use the same BF16/FlashAttention execution as Web, and both `web-play` and `arena-evaluate` support configurable `temperature` and `top-p` sampling (`0` for greedy, default `0.7` / `0.9`). Repeated model seats share weights and keep independent sampling RNGs. Reports include scores, net points, rank counts, avoid-4th rate, rank utility, 18-metric match style statistics, and seed-group Bootstrap confidence intervals grouped by model.
+Run four AI players without a browser using `arena-evaluate`. Players accept `weights:<file>`, `checkpoint:<directory>`, `actor:<directory>`, `llm:<id>`, `mjai:<id>`, or `random`. GPU models use the same BF16/FlashAttention execution as Web, support multi-table concurrent evaluation (`--num-tables`, `--max-batch-size`, `--env-workers`), and both `web-play` and `arena-evaluate` support configurable `temperature` and `top-p` sampling (`0` for greedy, default `0.7` / `0.9`) as well as post-game MJAI export (`--export-mjai-dir` or Web `/api/table/mjai`). Repeated model seats share weights and keep independent sampling RNGs. Reports include scores, net points, rank counts, avoid-4th rate, rank utility, 18-metric match style statistics, and seed-group Bootstrap confidence intervals grouped by model.
 
 ```bash
 .venv/bin/python -m mahjong arena-evaluate \
@@ -139,11 +140,11 @@ Run four AI players without a browser using `arena-evaluate`. Players accept `we
   --output outputs/arena/two-hanchan.json
 ```
 
-For multi-dimensional evaluation across `weights:`, `checkpoint:`, `actor:`, `llm:`, and `random`, use `python -m mahjong bench`:
+For multi-dimensional evaluation across `weights:`, `checkpoint:`, `actor:`, `llm:`, `mjai:`, and `random`, use `python -m mahjong bench` (reports placed in `outputs/bench/` can also be browsed visually in the Web **Benchmarks** tab):
 
 - `bench nanikiru`: exact legal-distribution Top-1/2/3, NLL, ECE/Brier calibration, turn/kind breakdowns, and mistake export on a user-supplied Nanikiru dataset.
-- `bench efficiency`: rule-engine shanten & visible-aware ukeire efficiency (`max_ukeire_rate`, shanten regression rate, ukeire loss, missed tenpai rate).
-- `bench offline`: multi-scenario held-out corpus evaluation (free discard, riichi/call F1, defense vs. riichi, all-last) and a 6-axis fixed-situation style fingerprint.
+- `bench efficiency`: rule-engine shanten & visible-aware ukeire efficiency (`max_ukeire_rate`, shanten regression rate, ukeire loss, missed tenpai rate) on Nanikiru, processed corpora, or MJAI logs (`--source mjai-dir`).
+- `bench offline`: multi-scenario evaluation (free discard, riichi/call F1, defense vs. riichi, all-last) and a 6-axis fixed-situation style fingerprint on held-out corpora or MJAI directories (`--mjai-dir`).
 - `bench paired` & `bench ladder`: resumable four-seat-rotated 1v3 duplicate paired evaluation (seed-group 95% Bootstrap CI + permutation test; formal strength claims require ≥250 complete groups with 0 failures) and 4-player Plackett-Luce Elo ladder with 18-metric style and score/stage adaptation profiles.
 - `bench suite` & `bench report`: preset pipelines (`fast`, `standard`, `release`) and unified Markdown/JSON evaluation card aggregation.
 
@@ -153,6 +154,19 @@ For multi-dimensional evaluation across `weights:`, `checkpoint:`, `actor:`, `ll
   --baseline 500k=weights:weights/riichilm-base-500k.pt \
   --seed-groups 32 --device cuda:0 \
   --output outputs/bench/paired-1m-vs-500k
+```
+
+For offline paipu review, format conversion, and bidirectional MJAI interoperability:
+
+- `mahjong review` / Web **Paipu Review**: replay MJAI JSONL, MJAI JSON arrays, or public Tenhou JSON (`mahjong review-convert`), compute exact legal-action probabilities, entropy, and key decisions, or compare two models side-by-side (`--compare-model`) with exact TV distance and JS divergence.
+- `mahjong serve-mjai` & `--mjai-bot-config`: run any RiichiLM checkpoint/weights/actor as a standard non-clairvoyant stdin/stdout MJAI bot (`mjai-can-act` or `mjai-standard`), or connect external MJAI bots as `mjai:<id>` seats in `web-play`, `arena-evaluate`, and `mahjong bench` (see `configs/mjai-bots.example.json`).
+
+```bash
+.venv/bin/python -m mahjong review \
+  --mjai outputs/arena/match.jsonl \
+  --model weights:weights/riichilm-base-1m.pt \
+  --compare-model weights:weights/riichilm-base-500k.pt \
+  --output outputs/review/1m-vs-500k
 ```
 
 To add external LLM players, create a local JSON configuration using this structure, then add `--llm-config /path/to/players.json` to `web-play`:

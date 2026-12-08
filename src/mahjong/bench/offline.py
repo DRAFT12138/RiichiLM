@@ -28,6 +28,7 @@ from mahjong.bench.models import (
 )
 from mahjong.contracts import MahjongError
 from mahjong.inference.prefix_cache import PrefixCache
+from mahjong.review.replay import parse_mjai_jsonl, replay_mjai_game
 from mahjong.tokenizer import MahjongTokenizer
 from mahjong.tokenizer.policy_context import CONTEXT_SCHEMA, PolicyContextCodec
 
@@ -152,10 +153,95 @@ def _load_corpus_samples(
         dataset.close()
 
 
+def _load_mjai_dir_samples(
+    mjai_dir: Path,
+    *,
+    mode: str,
+    seats: tuple[int, ...],
+    max_games: int | None,
+    max_samples: int | None,
+    compute_efficiency: bool,
+    compute_safety: bool,
+    only_free_discards: bool,
+    cancel: Callable[[], bool] | None,
+) -> tuple[list[OfflineSample], dict[str, Any]]:
+    files = sorted(p for p in mjai_dir.glob('*.jsonl') if p.is_file())
+    if not files:
+        raise MahjongError('EMPTY_VALIDATION_DATA', f'{mjai_dir} 下未找到 .jsonl 牌谱')
+    if max_games is not None:
+        files = files[:max_games]
+
+    codec = MahjongTokenizer()
+    ctx_codec = PolicyContextCodec()
+    samples: list[OfflineSample] = []
+    games_used = 0
+    for fpath in files:
+        if cancel is not None and cancel():
+            raise MahjongError('CANCELLED', '离线评估已取消')
+        if max_samples is not None and len(samples) >= max_samples:
+            break
+        events = parse_mjai_jsonl(fpath)
+        replayed = replay_mjai_game(events, mode=mode, seats=seats)
+        added = False
+        for dec in replayed.decisions:
+            if max_samples is not None and len(samples) >= max_samples:
+                break
+            raw_candidates = [codec._encode_action_suffix_tuple(m.action) for m in dec.view.legal_moves]
+            target_suffix = codec._encode_action_suffix_tuple(dec.actual_action)
+            target_idx = next(i for i, s in enumerate(raw_candidates) if s == target_suffix)
+            meta = prepare_sample_meta(
+                prefix_ids=dec.view.prefix_ids,
+                raw_candidates=raw_candidates,
+                raw_target_indices=(target_idx,),
+                sample_id=f'{fpath.stem}:{dec.decision_index}',
+                rules_digest=dec.view.rules_digest,
+                codec=codec,
+                context_codec=ctx_codec,
+                round_id=dec.round_id,
+                window_id=dec.decision_index,
+                viewer=dec.viewer,
+            )
+            ctx = ctx_codec.decode_policy_prefix(dec.view.prefix_ids)
+            feats = extract_context_features(
+                ctx,
+                meta,
+                compute_efficiency=compute_efficiency,
+                compute_safety=compute_safety,
+            )
+            if only_free_discards and feats.efficiency is None:
+                continue
+            samples.append(
+                OfflineSample(
+                    game_key=str(fpath),
+                    viewer=dec.viewer,
+                    meta=meta,
+                    features=feats,
+                )
+            )
+            added = True
+        if added:
+            games_used += 1
+
+    if not samples:
+        raise MahjongError('EMPTY_VALIDATION_DATA', 'MJAI 目录中未提取到有效决策')
+    meta_info = {
+        'source_kind': 'mjai_dir',
+        'mjai_dir': str(mjai_dir),
+        'mode': mode,
+        'seats': list(seats),
+        'games_used': games_used,
+        'decisions': len(samples),
+    }
+    return samples, meta_info
+
+
 def load_offline_samples(
     *,
-    corpus_dir: str | Path,
+    corpus_dir: str | Path | None = None,
+    mjai_dir: str | Path | None = None,
     source_prefix: str | None = None,
+    mode: str = 'hanchan',
+    seats: tuple[int, ...] = (0, 1, 2, 3),
     max_games: int | None = None,
     max_samples: int | None = None,
     sample_seed: int = 20261202,
@@ -164,12 +250,27 @@ def load_offline_samples(
     only_free_discards: bool = False,
     cancel: Callable[[], bool] | None = None,
 ) -> tuple[list[OfflineSample], dict[str, Any]]:
-    return _load_corpus_samples(
-        Path(corpus_dir),
-        source_prefix=source_prefix,
+    if (corpus_dir is None) == (mjai_dir is None):
+        raise MahjongError('CONFIG_INVALID', '必须且只能指定 --corpus 或 --mjai-dir 之一')
+    if corpus_dir is not None:
+        return _load_corpus_samples(
+            Path(corpus_dir),
+            source_prefix=source_prefix,
+            max_games=max_games,
+            max_samples=max_samples,
+            sample_seed=sample_seed,
+            compute_efficiency=compute_efficiency,
+            compute_safety=compute_safety,
+            only_free_discards=only_free_discards,
+            cancel=cancel,
+        )
+    assert mjai_dir is not None
+    return _load_mjai_dir_samples(
+        Path(mjai_dir),
+        mode=mode,
+        seats=seats,
         max_games=max_games,
         max_samples=max_samples,
-        sample_seed=sample_seed,
         compute_efficiency=compute_efficiency,
         compute_safety=compute_safety,
         only_free_discards=only_free_discards,
@@ -258,8 +359,11 @@ def render_offline_markdown(report: dict[str, Any]) -> str:
 def run_offline_benchmark(
     model_specs: Sequence[str],
     *,
-    corpus_dir: str | Path,
+    corpus_dir: str | Path | None = None,
+    mjai_dir: str | Path | None = None,
     source_prefix: str | None = None,
+    mode: str = 'hanchan',
+    seats: tuple[int, ...] = (0, 1, 2, 3),
     max_games: int | None = None,
     max_samples: int | None = 2000,
     sample_seed: int = 20261202,
@@ -277,7 +381,10 @@ def run_offline_benchmark(
 
     samples, source_meta = load_offline_samples(
         corpus_dir=corpus_dir,
+        mjai_dir=mjai_dir,
         source_prefix=source_prefix,
+        mode=mode,
+        seats=seats,
         max_games=max_games,
         max_samples=max_samples,
         sample_seed=sample_seed,

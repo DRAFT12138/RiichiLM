@@ -66,6 +66,13 @@ def test_v037_unchanged_and_whitelisted_resume_are_pure_and_owned():
         'observability.heartbeat_seconds=1.0', 'observability.local_flush_seconds=0.5',
         'observability.resource_seconds=1.0', 'observability.tensorboard_enabled=false',
         'observability.tensorboard_flush_seconds=1.0',
+        'observability.internal_health_level=basic',
+        'observability.internal_health_basic_every_updates=20',
+        'observability.internal_health_sampled_every_updates=200',
+        'observability.internal_health_max_tokens_per_site=256',
+        'observability.internal_health_max_param_coords=32768',
+        'observability.internal_health_near_zero_threshold=0.005',
+        'observability.internal_health_sample_seed=20261027',
         'checkpoint.every_updates=5000', 'checkpoint.every_seconds=900',
         'validation.every_updates=5000'])
     assert {change.path for change in changes} == RESUME_ALLOWED

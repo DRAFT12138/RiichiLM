@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { characterNames, randomCast } from "../src/cast";
+import { characterNames, lobbyHostIds, randomCast } from "../src/cast";
 import type { Candidate, Table } from "../src/types";
 
 const discard: Candidate = {
@@ -22,7 +22,8 @@ test("all generated portraits can be drawn and render in every character slot", 
     seenHosts.add(cast.host);
   }
   expect(seenSeats.size).toBe(characterNames.length);
-  expect(seenHosts.size).toBe(characterNames.length);
+  expect(seenHosts.size).toBe(lobbyHostIds.length);
+  expect([...seenHosts].every((id) => lobbyHostIds.includes(id))).toBe(true);
   expect(characterNames.length).toBe(13);
 
   await page.route("**/api/**", async (route) => {
@@ -186,12 +187,42 @@ test("lobby keeps configuration and launch summary usable on desktop and mobile"
     expect(button.x + button.width).toBeLessThanOrEqual(width);
     if (width === 1280) {
       expect(button.y + button.height).toBeLessThanOrEqual(800);
+      const scene = (await page.locator(".lobby-scene").boundingBox())!;
+      const launch = (await page.locator(".launch-panel").boundingBox())!;
+      expect(scene.x + scene.width).toBeLessThanOrEqual(launch.x + 1);
       const modes = (await page.locator(".mode-grid").boundingBox())!;
       const seats = (await page.locator(".opponent-grid").boundingBox())!;
       expect(modes.y + modes.height).toBeLessThanOrEqual(seats.y);
-      const launch = (await page.locator(".launch-panel").boundingBox())!;
-      expect(seats.x + seats.width).toBeLessThanOrEqual(launch.x);
     }
+  }
+  for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await expect(page.locator(".start-button")).toBeEnabled();
+    const metrics = await page.evaluate(() => {
+      const root = document.documentElement;
+      const start = document.querySelector(".start-button")!.getBoundingClientRect();
+      let minFont = Infinity;
+      document.querySelectorAll(".topbar *, .play-lobby *").forEach((el) => {
+        if (el.classList.contains("sr-only")) return;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return;
+        const hasText = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
+        if (!hasText) return;
+        const size = parseFloat(getComputedStyle(el).fontSize);
+        if (Number.isFinite(size)) minFont = Math.min(minFont, size);
+      });
+      return {
+        scrollW: root.scrollWidth,
+        scrollH: root.scrollHeight,
+        startBottom: start.bottom,
+        minFont,
+      };
+    });
+    expect(metrics.scrollW, `${width}x${height} horizontal overflow`).toBeLessThanOrEqual(width);
+    expect(metrics.scrollH, `${width}x${height} vertical overflow`).toBeLessThanOrEqual(height);
+    expect(metrics.startBottom, `${width}x${height} start button above fold`).toBeLessThanOrEqual(height);
+    expect(metrics.minFont, `${width}x${height} min font size`).toBeGreaterThanOrEqual(12);
   }
 });
 
@@ -1382,7 +1413,7 @@ test("result illustration follows winning seats, multi-ron selection and final r
   await page.locator(".result-character-tabs button").nth(1).click();
   await expect(art).toHaveAttribute("data-seat", "2");
   await expect(art).toHaveAttribute("data-character", await characterAt(2));
-  await expect(art.locator("img")).toHaveAttribute("src", new RegExp(`victory-${await characterAt(2)}-`));
+  await expect(art.locator("img")).toHaveAttribute("src", new RegExp(`bust-${await characterAt(2)}-`));
   table.view_version++;
   await expect(page.locator(".result-character-tabs button").nth(1)).toHaveAttribute("aria-pressed", "true");
   table.state = "finished";
@@ -1402,16 +1433,22 @@ test("result illustration follows winning seats, multi-ron selection and final r
 test("all thirteen character result illustrations are bundled and load locally", async ({ page }) => {
   await openFixture(page, snapshot());
   const scripts = await page.locator('script[type="module"][src]').evaluateAll((elements) => elements.map((element) => (element as HTMLScriptElement).src));
-  const assets = new Set<string>();
+  const fullAssets = new Set<string>();
+  const bustAssets = new Set<string>();
   for (const source of scripts) {
     const code = await (await page.request.get(source)).text();
-    for (const match of code.matchAll(/\/assets\/victory-\d+-[^"\s]+?\.webp/g)) assets.add(match[0]);
+    for (const match of code.matchAll(/\/assets\/victory-\d+-[^"\s]+?\.webp/g)) fullAssets.add(match[0]);
+    for (const match of code.matchAll(/\/assets\/bust-\d+-[^"\s]+?\.webp/g)) bustAssets.add(match[0]);
   }
-  expect(assets.size).toBe(characterNames.length);
+  expect(fullAssets.size).toBe(characterNames.length);
+  expect(bustAssets.size).toBe(characterNames.length);
   for (let id = 0; id < characterNames.length; id++) {
-    const url = [...assets].find((asset) => asset.startsWith(`/assets/victory-${id}-`));
-    expect(url, `missing illustration for ${characterNames[id]}`).toBeTruthy();
-    expect((await page.request.get(url!)).ok()).toBe(true);
+    const fullUrl = [...fullAssets].find((asset) => asset.startsWith(`/assets/victory-${id}-`));
+    const bustUrl = [...bustAssets].find((asset) => asset.startsWith(`/assets/bust-${id}-`));
+    expect(fullUrl, `missing full-body illustration for ${characterNames[id]}`).toBeTruthy();
+    expect(bustUrl, `missing half-body illustration for ${characterNames[id]}`).toBeTruthy();
+    expect((await page.request.get(fullUrl!)).ok()).toBe(true);
+    expect((await page.request.get(bustUrl!)).ok()).toBe(true);
   }
 });
 
@@ -1458,6 +1495,7 @@ test("tenpai wait and furiten preview computes legal waits and remaining tile co
   await openFixture(page, table);
   const cutE = page.getByRole("button", { name: "打出 E", exact: true });
   await expect(cutE).toHaveClass(/tenpai-candidate/);
+  await page.locator(".table-center").hover();
   await cutE.hover();
   const preview = page.locator(".wait-preview");
   await expect(preview).toBeVisible();
@@ -1534,4 +1572,120 @@ test("two-tab help drawer switches between shortcuts and table info", async ({ p
   await page.getByRole("tab", { name: "牌桌与模型" }).click();
   await expect(page.locator(".table-info-list")).toContainText("T=0.7 · Top-P=0.9");
   await expect(page.locator(".table-info-list")).toContainText("512 MiB");
+});
+
+test("fullscreen targets documentElement so result modals stay inside fullscreen", async ({ page }) => {
+  await page.addInitScript(() => {
+    const state = window as unknown as { fsTarget?: Element | null };
+    state.fsTarget = null;
+    Element.prototype.requestFullscreen = function () {
+      state.fsTarget = this;
+      Object.defineProperty(document, "fullscreenElement", { configurable: true, value: this });
+      document.dispatchEvent(new Event("fullscreenchange"));
+      return Promise.resolve();
+    };
+  });
+  const table = snapshot([]);
+  await openFixture(page, table);
+  await page.getByRole("button", { name: "全屏显示" }).click();
+  const isDocRoot = await page.evaluate(() => (window as unknown as { fsTarget?: Element | null }).fsTarget === document.documentElement);
+  expect(isDocRoot).toBe(true);
+  table.state = "round_result";
+  table.result = {
+    round_id: 0, revision: 1, kind: "draw", reason: "EXHAUSTIVE", winners: [],
+    score_delta: [0, 0, 0, 0], scores: [25000, 25000, 25000, 25000], kyotaku: 0, game_over: false,
+  };
+  table.view_version++;
+  await expect(page.locator(".result-modal")).toBeVisible();
+  const modalInsideFullscreen = await page.evaluate(() =>
+    Boolean(document.fullscreenElement?.contains(document.querySelector(".result-modal"))),
+  );
+  expect(modalInsideFullscreen).toBe(true);
+});
+
+test("right-seat multiple melds stay clear of top-right table tools", async ({ page }) => {
+  const table = snapshot([]);
+  table.players![1].hand_count = 1;
+  table.players![1].melds = [
+    { name: "MELD_PON", tiles: ["1m", "1m", "1m"], base_tile: "1m", from: 0 },
+    { name: "MELD_CHI", tiles: ["2p", "3p", "4p"], base_tile: "2p", from: 0 },
+    { name: "MELD_PON", tiles: ["5s", "5s", "5sr"], base_tile: "5s", from: 2 },
+    { name: "MELD_DAIMINKAN", tiles: ["E", "E", "E", "E"], base_tile: "E", from: 3 },
+  ];
+  await openFixture(page, table);
+  for (const [width, height] of [[1280, 720], [1440, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    const tools = (await page.locator(".table-tools").boundingBox())!;
+    const melds = (await page.locator(".opponent-seat.seat-1 .melds").boundingBox())!;
+    const felt = (await page.locator(".felt-table").boundingBox())!;
+    const overlapsTools =
+      melds.x < tools.x + tools.width &&
+      melds.x + melds.width > tools.x &&
+      melds.y < tools.y + tools.height &&
+      melds.y + melds.height > tools.y;
+    expect(overlapsTools, `${width}x${height}: seat-1 melds overlap top-right tools`).toBe(false);
+    expect(melds.y, `${width}x${height}: seat-1 melds clipped at top`).toBeGreaterThanOrEqual(felt.y);
+    expect(melds.y + melds.height, `${width}x${height}: seat-1 melds clipped at bottom`).toBeLessThanOrEqual(felt.y + felt.height);
+  }
+});
+
+test("top-seat meld sideways tile aligns visually with source seat label", async ({ page }) => {
+  const table = snapshot([]);
+  table.players![2].hand_count = 4;
+  table.players![2].melds = [
+    { name: "MELD_PON", tiles: ["1p", "1p", "1p"], base_tile: "1p", from: 3 }, // from Left (上家) -> leftmost sideways
+    { name: "MELD_PON", tiles: ["5m", "5m", "5m"], base_tile: "5m", from: 1 }, // from Right (下家) -> rightmost sideways
+    { name: "MELD_PON", tiles: ["9s", "9s", "9s"], base_tile: "9s", from: 0 }, // from Bottom (你) -> middle sideways
+  ];
+  await openFixture(page, table);
+  const melds = page.locator(".opponent-seat.seat-2 .meld");
+  await expect(melds).toHaveCount(3);
+
+  await expect(melds.nth(0).locator(".meld-source")).toHaveText("上家 · 碰");
+  await expect(melds.nth(0).locator(".tile").nth(0)).toHaveClass(/sideways/);
+  await expect(melds.nth(0).locator(".tile").nth(2)).not.toHaveClass(/sideways/);
+
+  await expect(melds.nth(1).locator(".meld-source")).toHaveText("下家 · 碰");
+  await expect(melds.nth(1).locator(".tile").nth(2)).toHaveClass(/sideways/);
+  await expect(melds.nth(1).locator(".tile").nth(0)).not.toHaveClass(/sideways/);
+
+  await expect(melds.nth(2).locator(".meld-source")).toHaveText("你 · 碰");
+  await expect(melds.nth(2).locator(".tile").nth(1)).toHaveClass(/sideways/);
+});
+
+test("burst AI discards pace step-by-step with tsumogiri/tedashi cues and respect instant pace", async ({ page }) => {
+  const table = snapshot();
+  table.players![1].river = [];
+  table.players![2].river = [];
+  table.players![3].river = [];
+  await openFixture(page, table);
+
+  // Simulate all three AIs discarding in a single backend snapshot burst
+  table.players![1].river.push({ tile: "4p", tsumogiri: false, riichi: false, called: false, seq: 1 });
+  table.players![2].river.push({ tile: "E", tsumogiri: true, riichi: false, called: false, seq: 2 });
+  table.players![3].river.push({ tile: "9m", tsumogiri: true, riichi: false, called: false, seq: 3 });
+  table.live_remaining = 61;
+  table.revision = 2;
+  table.view_version++;
+
+  // Step 1 (seat 1 tedashi) reveals first while seat 3 is still queued
+  await expect(page.locator(".river-1 > span")).toHaveCount(1);
+  await expect(page.locator(".opponent-seat.seat-1 .discard-type-badge")).toHaveText("手切");
+  await expect(page.locator(".opponent-seat.seat-1 .opponent-hand-slot.is-tedashi-out")).toHaveCount(1);
+  await expect(page.locator(".river-3 > span")).toHaveCount(0);
+
+  // All 3 steps finish smoothly and reveal seat 2 + seat 3
+  await expect(page.locator(".river-2 > span")).toHaveCount(1, { timeout: 2000 });
+  await expect(page.locator(".river-3 > span")).toHaveCount(1, { timeout: 2500 });
+  await expect(page.locator(".remaining strong")).toHaveText("61", { timeout: 2500 });
+
+  // Switch AI discard pace to Instant in Table settings; next burst reveals all seats immediately
+  await page.getByRole("button", { name: "牌桌设置" }).click();
+  await page.getByRole("group", { name: "AI 出牌节奏" }).getByRole("button", { name: "极速" }).click();
+  table.players![1].river.push({ tile: "5p", tsumogiri: true, riichi: false, called: false, seq: 4 });
+  table.players![2].river.push({ tile: "S", tsumogiri: false, riichi: false, called: false, seq: 5 });
+  table.players![3].river.push({ tile: "8m", tsumogiri: true, riichi: false, called: false, seq: 6 });
+  table.revision = 3;
+  table.view_version++;
+  await expect(page.locator(".river-3 > span")).toHaveCount(2, { timeout: 1200 });
 });

@@ -1,0 +1,1281 @@
+/* ============================================================================
+   Play Lobby — Kyoto Moonlit Parlor Scene + Single-Surface Launch Dock
+   ============================================================================ */
+
+/* Full-bleed viewport layout on desktop: zero floating island, zero scrollbars */
+.setup-content:has(> .play-lobby) {
+  max-width: var(--page-max-width);
+  padding: 0 max(var(--page-gutter), calc((100vw - var(--page-max-width)) / 2));
+  margin: 0 auto;
+}
+
+@media (min-width: 1061px) {
+  .setup-content:has(> .play-lobby) {
+    height: calc(100svh - var(--topbar-h));
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .setup-content:has(> .play-lobby) > .error-banner {
+    margin: 10px 0 0;
+    flex-shrink: 0;
+  }
+}
+
+.play-lobby {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(460px, 540px);
+  gap: clamp(18px, 2.4vw, 44px);
+  align-items: stretch;
+  transition: opacity 0.28s ease;
+}
+
+.play-lobby.is-launching .lobby-host-standee {
+  opacity: 0;
+  transform: translateY(18px) scale(0.97);
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.play-lobby.is-launching .lobby-scene-header,
+.play-lobby.is-launching .lobby-scene-footer {
+  opacity: 0.45;
+  transition: opacity 0.24s ease;
+}
+
+/* ============================================================================
+   Left Column: Frameless Scene, Host Standee, Dialogue Bubble & Ambient Effects
+   ============================================================================ */
+
+.lobby-scene {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(18px, 3vh, 36px) 0 clamp(16px, 2.4vh, 28px);
+  overflow: hidden;
+}
+
+/* Soft vignette directly on scene edges for text legibility without any card frame */
+.lobby-scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 68% 48% at 14% 14%, rgba(6, 14, 22, 0.56), transparent 72%),
+    linear-gradient(180deg, transparent 58%, rgba(6, 14, 22, 0.72) 100%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Ambient warm lantern shimmer */
+.lobby-lantern-glow {
+  position: absolute;
+  top: 8%;
+  left: 34%;
+  width: 260px;
+  height: 260px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 214, 134, 0.2) 0%, rgba(255, 186, 98, 0.06) 48%, transparent 72%);
+  filter: blur(22px);
+  pointer-events: none;
+  z-index: 0;
+  animation: lantern-breathe 6.5s ease-in-out infinite alternate;
+}
+
+@keyframes lantern-breathe {
+  from {
+    opacity: 0.55;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+/* Low-frequency drifting sakura petals */
+.lobby-petals {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.lobby-petal {
+  position: absolute;
+  top: -18px;
+  width: 10px;
+  height: 7px;
+  border-radius: 70% 30% 65% 35% / 60% 40% 60% 40%;
+  background: radial-gradient(circle at 35% 35%, rgba(255, 226, 232, 0.72), rgba(244, 174, 192, 0.34));
+  opacity: 0;
+  animation: petal-drift 15s linear infinite;
+}
+
+.lobby-petal.petal-0 { left: 12%; animation-duration: 16s; animation-delay: -2s; }
+.lobby-petal.petal-1 { left: 32%; animation-duration: 19s; animation-delay: -8s; width: 8px; height: 6px; }
+.lobby-petal.petal-2 { left: 54%; animation-duration: 17s; animation-delay: -5s; }
+.lobby-petal.petal-3 { left: 72%; animation-duration: 21s; animation-delay: -12s; width: 9px; height: 6px; }
+.lobby-petal.petal-4 { left: 86%; animation-duration: 18s; animation-delay: -15s; width: 7px; height: 5px; }
+.lobby-petal.petal-5 { left: 22%; animation-duration: 22s; animation-delay: -17s; }
+
+@keyframes petal-drift {
+  0% {
+    transform: translate3d(0, -10px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.52;
+  }
+  84% {
+    opacity: 0.38;
+  }
+  100% {
+    transform: translate3d(68px, 88vh, 0) rotate(260deg);
+    opacity: 0;
+  }
+}
+
+.lobby-scene-header {
+  position: relative;
+  z-index: 3;
+  max-width: 440px;
+}
+
+.lobby-scene-eyebrow {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.8px;
+  color: #b7d3d4;
+  text-shadow: 0 2px 12px rgba(4, 10, 18, 0.8);
+}
+
+.lobby-scene-slogan {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(28px, 3vw, 40px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.5px;
+  color: #faf3e3;
+  text-shadow: 0 4px 24px rgba(3, 9, 16, 0.85);
+}
+
+/* Standee container anchored to bottom edge, ~80-84% viewport height with 10% headroom */
+.lobby-host-stage {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  padding-top: clamp(56px, 10svh, 112px);
+}
+
+.lobby-hero-aura {
+  position: absolute;
+  left: 52%;
+  bottom: 14%;
+  width: min(520px, 68%);
+  aspect-ratio: 1;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 224, 156, 0.16) 0%, rgba(79, 209, 188, 0.1) 46%, transparent 72%);
+  filter: blur(26px);
+  pointer-events: none;
+}
+
+.lobby-host-standee {
+  position: relative;
+  max-width: min(92%, 640px);
+  height: clamp(460px, 80svh, 860px);
+  max-height: 100%;
+  width: auto;
+  object-fit: contain;
+  object-position: bottom center;
+  transform: translateX(6%);
+  filter: drop-shadow(0 18px 32px rgba(2, 8, 16, 0.65));
+  user-select: none;
+  animation: host-standee-enter 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes host-standee-enter {
+  from {
+    opacity: 0;
+    transform: translateX(6%) translateY(12px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(6%) translateY(0) scale(1);
+  }
+}
+
+.lobby-scene-footer {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  pointer-events: none;
+}
+
+/* Dialogue bubble tucked to the left side so it never blocks the standee's center body */
+.lobby-dialogue {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 310px;
+  padding: 11px 15px;
+  border-radius: 14px 14px 14px 4px;
+  border: 1px solid var(--lobby-border);
+  background: rgba(8, 19, 30, 0.8);
+  backdrop-filter: blur(12px);
+}
+
+.welcome-character {
+  display: block;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  background-color: #163640;
+  flex-shrink: 0;
+}
+
+.lobby-dialogue-body {
+  min-width: 0;
+}
+
+.lobby-guide-name {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #b7d5d2;
+  margin-bottom: 2px;
+}
+
+.lobby-dialogue-line {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: #f3f6f1;
+}
+
+/* Quiet corner ghost dice button */
+.shuffle-cast {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid var(--lobby-border);
+  border-radius: var(--radius-sm);
+  background: rgba(8, 19, 30, 0.62);
+  backdrop-filter: blur(10px);
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 500;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.shuffle-cast:hover:not(:disabled) {
+  background: rgba(16, 35, 50, 0.84);
+  border-color: var(--lobby-border-hover);
+  color: var(--text);
+}
+
+/* ============================================================================
+   Right Column: Single-Surface Launch Panel (Top-to-Bottom Flow)
+   ============================================================================ */
+
+.launch-panel {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(10px, 1.7vh, 20px);
+  margin: clamp(8px, 1.6vh, 20px) 0;
+  padding: clamp(12px, 2vh, 26px) clamp(16px, 2vw, 26px);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--lobby-border);
+  background: var(--lobby-surface);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 20px 54px rgba(2, 8, 16, 0.56);
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* ① Header + Participation switch */
+.launch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.launch-head h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(20px, 1.8vw, 24px);
+  font-weight: 700;
+  color: #faf3e3;
+  line-height: 1.2;
+}
+
+.play-mode-switch {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--lobby-border);
+  border-radius: var(--radius-sm);
+  background: rgba(5, 13, 21, 0.72);
+  flex-shrink: 0;
+}
+
+.play-mode-switch button {
+  min-height: 32px;
+  padding: 0 12px;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.play-mode-switch button:hover:not(:disabled):not([aria-pressed="true"]) {
+  color: var(--text);
+}
+
+.play-mode-switch button[aria-pressed="true"] {
+  color: #effbf7;
+  background: rgba(37, 142, 131, 0.34);
+  border-color: rgba(79, 209, 188, 0.52);
+  font-weight: 600;
+}
+
+/* ② Game Mode Cards: Title + Existing Description + Jade Selected State */
+.mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: clamp(9px, 1.15vh, 13px) 11px;
+  border: 1px solid var(--lobby-border);
+  border-radius: var(--radius-md);
+  background: var(--lobby-surface-soft);
+  color: var(--text-soft);
+  text-align: left;
+  min-width: 0;
+}
+
+.mode-card:hover:not(:disabled) {
+  border-color: var(--lobby-border-hover);
+  background: rgba(20, 40, 56, 0.68);
+  color: var(--text);
+}
+
+.mode-card.chosen {
+  border-color: var(--jade-bright);
+  background: rgba(37, 142, 131, 0.22);
+  color: #f4fdf9;
+}
+
+.mode-title {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.mode-card.chosen .mode-title {
+  color: #ffffff;
+}
+
+.mode-desc {
+  font-size: 12px;
+  line-height: 1.36;
+  color: var(--muted);
+}
+
+.mode-card.chosen .mode-desc {
+  color: #cde8e2;
+}
+
+/* ③ Top-Down 4-Seat Mahjong Table Map */
+.lobby-seats-section {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1vh, 12px);
+  padding-top: clamp(8px, 1.1vh, 14px);
+  border-top: 1px solid var(--lobby-border);
+}
+
+.launch-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.launch-section-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.launch-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.model-lib-link {
+  font-size: 12.5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.model-lib-link:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.icon-ghost-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.icon-ghost-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--lobby-border);
+}
+
+/* 3x3 spatial compass table layout */
+.lobby-table-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 60px minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  grid-template-areas:
+    "top top top"
+    "left center right"
+    "bottom bottom bottom";
+  gap: clamp(6px, 1.1vh, 12px);
+  align-items: center;
+}
+
+.mini-table-felt {
+  grid-area: center;
+  position: relative;
+  width: 60px;
+  height: 60px;
+  margin: 0 auto;
+  border-radius: 11px;
+  background: radial-gradient(circle at 50% 45%, #1d574f 0%, #113a36 74%, #0b2928 100%);
+  border: 1px solid rgba(79, 209, 188, 0.26);
+  box-shadow: inset 0 0 16px rgba(3, 14, 16, 0.65);
+  display: grid;
+  grid-template-areas:
+    ". wtop ."
+    "wleft wmark wright"
+    ". wbot .";
+  grid-template-columns: 1fr 14px 1fr;
+  grid-template-rows: 1fr 14px 1fr;
+  place-items: center;
+}
+
+.compass-wind {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  color: rgba(206, 232, 226, 0.78);
+}
+
+.compass-wind.wind-top { grid-area: wtop; }
+.compass-wind.wind-left { grid-area: wleft; }
+.compass-wind.wind-right { grid-area: wright; }
+.compass-wind.wind-bottom { grid-area: wbot; }
+.compass-wind.is-dealer { color: var(--gold-bright); }
+
+.compass-center-mark {
+  grid-area: wmark;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(6, 18, 22, 0.55);
+}
+
+.seat-slot-top {
+  grid-area: top;
+  width: min(100%, 284px);
+  justify-self: center;
+}
+
+.seat-slot-left {
+  grid-area: left;
+  width: 100%;
+}
+
+.seat-slot-right {
+  grid-area: right;
+  width: 100%;
+}
+
+.seat-slot-bottom {
+  grid-area: bottom;
+  width: min(100%, 284px);
+  justify-self: center;
+}
+
+.opponent-card,
+.human-seat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--lobby-border);
+  background: var(--lobby-surface-soft);
+  min-width: 0;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.opponent-card:hover {
+  border-color: var(--lobby-border-hover);
+}
+
+.opponent-card.is-assigned {
+  border-color: rgba(79, 209, 188, 0.42);
+  background: rgba(26, 74, 72, 0.24);
+}
+
+.human-seat-card {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(20, 48, 52, 0.44);
+}
+
+.opponent-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.bot-icon {
+  width: clamp(44px, 5.2vh, 52px);
+  height: clamp(44px, 5.2vh, 52px);
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background-color: #16333d;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+.bot-icon svg,
+.seat-avatar[class*="portrait-"] svg {
+  display: none;
+}
+
+.opponent-identity {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.opponent-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.opponent-top strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opponent-top small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Wind badge: neutral for S/W/N, gold reserved exclusively for East/Dealer */
+.seat-marker {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-soft);
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--lobby-border);
+  background: rgba(255, 255, 255, 0.05);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.seat-marker.is-dealer {
+  color: #ffe8ad;
+  border-color: rgba(236, 203, 130, 0.56);
+  background: rgba(236, 186, 86, 0.2);
+}
+
+.seat-select-wrap {
+  padding: 0 8px;
+  border-radius: 7px;
+  background: rgba(6, 15, 24, 0.62);
+}
+
+.seat-select-wrap select {
+  padding: 4px 0;
+  font-size: 12.5px;
+}
+
+/* Unified strategy note / empty-state model guidance */
+.lobby-seat-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.opponent-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.opponent-note.is-empty-guide {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(37, 142, 131, 0.12);
+  border: 1px solid rgba(79, 209, 188, 0.22);
+  color: var(--text-soft);
+}
+
+.opponent-note.is-empty-guide a {
+  color: #7ee3cf;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.opponent-note.is-empty-guide a:hover {
+  color: #b4f5e7;
+}
+
+.opponent-note.is-recommend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(37, 142, 131, 0.12);
+  border: 1px solid rgba(79, 209, 188, 0.24);
+  color: var(--text-soft);
+}
+
+.recommend-btn {
+  font-weight: 600;
+  padding: 0;
+  color: #7ee3cf;
+}
+
+.mixed-seat-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.mixed-seat-notes .opponent-note {
+  font-size: 12px;
+}
+
+/* Quick-fill bar below table map */
+.quick-fill-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.quick-fill-box label {
+  font-size: 13px;
+  color: var(--text-soft);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.quick-fill-box .select-wrap {
+  flex: 1 1 auto;
+}
+
+/* ④ Collapsible Advanced Settings (Sampling) */
+.sampling-details {
+  border-top: 1px solid var(--lobby-border);
+  padding-top: clamp(8px, 1vh, 12px);
+}
+
+.sampling-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 2px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-soft);
+}
+
+.sampling-summary::-webkit-details-marker {
+  display: none;
+}
+
+.sampling-summary:hover {
+  color: var(--text);
+}
+
+.sampling-summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sampling-chevron {
+  transition: transform 0.18s ease;
+  color: var(--muted);
+}
+
+.sampling-details[open] .sampling-chevron {
+  transform: rotate(90deg);
+}
+
+.sampling-summary-value {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sampling-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 2px 4px;
+}
+
+.sampling-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sampling-reset {
+  font-size: 12.5px;
+  padding: 0;
+}
+
+.sampling-presets {
+  display: flex;
+  gap: 6px;
+}
+
+.sampling-preset {
+  flex: 1 1 auto;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--lobby-border);
+  background: var(--lobby-surface-soft);
+  color: var(--text-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sampling-preset:hover:not(:disabled) {
+  border-color: var(--lobby-border-hover);
+  color: var(--text);
+}
+
+.sampling-preset.is-active {
+  background: rgba(37, 142, 131, 0.32);
+  border-color: var(--jade-bright);
+  color: #e9fcf6;
+}
+
+.sampling-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sampling-row label {
+  font-size: 13px;
+  color: var(--text-soft);
+}
+
+.sampling-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px;
+  align-items: center;
+  gap: 10px;
+}
+
+.sampling-controls input[type="range"] {
+  width: 100%;
+  accent-color: var(--jade-bright);
+  cursor: pointer;
+}
+
+.sampling-controls input[type="number"] {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--lobby-border);
+  background: rgba(6, 15, 24, 0.78);
+  color: var(--text);
+  font-size: 13px;
+  text-align: right;
+}
+
+.sampling-hint {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.launch-error {
+  margin: 0;
+  color: #f4a4af;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* ⑤ Launch CTA fixed to bottom of launch panel */
+.launch-cta {
+  margin-top: auto;
+  padding-top: clamp(8px, 1vh, 12px);
+  border-top: 1px solid var(--lobby-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.launch-summary-line {
+  margin: 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-soft);
+  line-height: 1.35;
+}
+
+.start-button {
+  width: 100%;
+  min-width: 0;
+  min-height: clamp(56px, 6.4vh, 64px);
+  padding: 12px 20px;
+  font-size: clamp(16px, 1.3vw, 18px);
+  letter-spacing: 1px;
+  border-radius: var(--radius-md);
+}
+
+.launch-footnote {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.launch-footnote a {
+  color: #8dd3c4;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ============================================================================
+   Reduced Motion Support (OS preference + in-game "动画精简" setting)
+   ============================================================================ */
+
+.play-lobby[data-motion="reduced"] .lobby-lantern-glow,
+.play-lobby[data-motion="reduced"] .lobby-petals {
+  display: none;
+}
+
+.play-lobby[data-motion="reduced"] *,
+.play-lobby[data-motion="reduced"] *::before,
+.play-lobby[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lobby-lantern-glow,
+  .lobby-petals {
+    display: none;
+  }
+}
+
+/* Compact desktop height adjustment (e.g. 1280x720) so the entire launch panel fits with zero scroll */
+@media (min-width: 1061px) and (max-height: 780px) {
+  .launch-panel {
+    margin: 6px 0;
+    padding: 10px 18px;
+    gap: 6px;
+  }
+
+  .launch-head h2 {
+    font-size: 19px;
+  }
+
+  .mode-card {
+    padding: 6px 9px;
+    gap: 2px;
+  }
+
+  .mode-desc {
+    line-height: 1.24;
+  }
+
+  .lobby-seats-section {
+    padding-top: 6px;
+    gap: 5px;
+  }
+
+  .lobby-table-map {
+    gap: 4px;
+  }
+
+  .opponent-card,
+  .human-seat-card {
+    padding: 5px 8px;
+    gap: 3px;
+  }
+
+  .bot-icon {
+    width: 38px;
+    height: 38px;
+  }
+
+  .seat-select-wrap select,
+  .quick-fill-box .select-wrap select {
+    padding: 3px 0;
+  }
+
+  .opponent-note.is-empty-guide,
+  .opponent-note.is-recommend {
+    padding: 4px 9px;
+    gap: 2px 8px;
+  }
+
+  .sampling-details {
+    padding-top: 5px;
+  }
+
+  .sampling-summary {
+    padding: 2px 2px;
+  }
+
+  .launch-cta {
+    padding-top: 6px;
+    gap: 4px;
+  }
+
+  .start-button {
+    min-height: 52px;
+    padding: 9px 18px;
+  }
+}
+
+/* Generous vertical rhythm on tall 1080p screens so no hollow band appears above CTA */
+@media (min-width: 1061px) and (min-height: 980px) {
+  .launch-panel {
+    gap: 20px;
+    padding: 26px 28px;
+  }
+
+  .mode-card {
+    padding: 14px 13px;
+    gap: 6px;
+  }
+
+  .lobby-seats-section {
+    padding-top: 16px;
+    gap: 14px;
+  }
+
+  .lobby-table-map {
+    grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .mini-table-felt {
+    width: 72px;
+    height: 72px;
+  }
+
+  .opponent-card,
+  .human-seat-card {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .bot-icon {
+    width: 54px;
+    height: 54px;
+  }
+
+  .sampling-details {
+    padding-top: 14px;
+  }
+
+  .launch-cta {
+    padding-top: 14px;
+    gap: 10px;
+  }
+
+  .start-button {
+    min-height: 64px;
+  }
+}
+
+/* ============================================================================
+   Responsive Breakpoints (Tablet & Mobile)
+   ============================================================================ */
+
+@media (max-width: 1060px) {
+  .setup-content:has(> .play-lobby) {
+    height: auto;
+    overflow: visible;
+    padding: 14px 18px 24px;
+  }
+
+  .play-lobby {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .lobby-scene {
+    min-height: 280px;
+    padding: 16px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--lobby-border);
+    background: rgba(7, 17, 27, 0.54);
+  }
+
+  .lobby-host-stage {
+    padding-top: 12px;
+    justify-content: flex-end;
+    padding-right: 12px;
+  }
+
+  .lobby-host-standee {
+    height: 260px;
+    transform: none;
+  }
+
+  .launch-panel {
+    margin: 0;
+    overflow: visible;
+  }
+}
+
+@media (max-width: 720px) {
+  .setup-content:has(> .play-lobby) {
+    padding: 10px 12px 110px;
+  }
+
+  .play-lobby {
+    gap: 10px;
+  }
+
+  /* Compact mobile hero banner with avatar + dialogue + shuffle */
+  .lobby-scene {
+    min-height: 0;
+    padding: 12px 14px;
+    gap: 10px;
+    background: rgba(8, 19, 30, 0.78);
+  }
+
+  .lobby-scene::before,
+  .lobby-lantern-glow,
+  .lobby-petals,
+  .lobby-host-stage {
+    display: none;
+  }
+
+  .lobby-scene-header {
+    display: none;
+  }
+
+  .lobby-scene-footer {
+    align-items: center;
+    gap: 10px;
+  }
+
+  .lobby-dialogue {
+    flex: 1 1 auto;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    backdrop-filter: none;
+  }
+
+  .welcome-character {
+    width: 44px;
+    height: 44px;
+  }
+
+  .shuffle-cast {
+    padding: 0 10px;
+    min-height: 36px;
+    font-size: 12px;
+  }
+
+  .launch-panel {
+    padding: 14px;
+    gap: 12px;
+    background: rgba(9, 20, 31, 0.95);
+    backdrop-filter: none;
+  }
+
+  .launch-head {
+    gap: 8px;
+  }
+
+  .launch-head h2 {
+    font-size: 18px;
+  }
+
+  .play-mode-switch {
+    width: 100%;
+  }
+
+  .play-mode-switch button {
+    flex: 1 1 50%;
+    font-size: 12.5px;
+    padding: 0 8px;
+  }
+
+  /* Single-row segmented mode strip on mobile */
+  .mode-grid {
+    gap: 6px;
+  }
+
+  .mode-card {
+    align-items: center;
+    text-align: center;
+    padding: 9px 6px;
+  }
+
+  .mode-title {
+    font-size: 13px;
+  }
+
+  .mode-desc {
+    display: none;
+  }
+
+  /* Compact 2x2 seat stack on narrow mobile screens so selects never squeeze */
+  .lobby-table-map {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "bottom"
+      "right"
+      "top"
+      "left";
+    gap: 8px;
+  }
+
+  .mini-table-felt {
+    display: none;
+  }
+
+  .seat-slot-top,
+  .seat-slot-bottom {
+    width: 100%;
+  }
+
+  .bot-icon {
+    width: 42px;
+    height: 42px;
+  }
+
+  /* Sticky bottom CTA bar on mobile so Start is immediately reachable */
+  .launch-cta {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    margin-top: 0;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+    background: rgba(7, 17, 27, 0.94);
+    backdrop-filter: blur(16px);
+    border-top: 1px solid var(--lobby-border-hover);
+    gap: 6px;
+  }
+
+  .launch-footnote {
+    display: none;
+  }
+
+  .start-button {
+    min-height: 50px;
+    font-size: 15.5px;
+  }
+}

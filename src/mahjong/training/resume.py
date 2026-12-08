@@ -5,7 +5,7 @@ from dataclasses import fields
 
 import torch
 
-from mahjong.app.config import RESUME_ALLOWED, flatten, frozen_config, validate
+from mahjong.app.config import LEAVES, OPTIONAL_HEALTH_FIELDS, RESUME_ALLOWED, flatten, frozen_config, validate
 from mahjong.app.runs import config_hash
 from mahjong.contracts import (
     CheckpointRef, ComponentDescriptor, ConfigChange, JsonValue, MahjongError,
@@ -84,13 +84,18 @@ def prepare_resume(*, source: CheckpointRef, snapshot: Snapshot,
         raise _incompatible('training.max_updates', 'Cannot reduce the original target or go behind saved progress',
                             original_target, target)
     saved_values, current_values = flatten(saved_config), flatten(current_config)
-    actual_changes = {path for path in saved_values if not _same(saved_values[path], current_values[path])}
+    actual_changes = {
+        path for path in (saved_values.keys() | current_values.keys())
+        if (path in saved_values and (path not in current_values or not _same(saved_values[path], current_values[path])))
+        or (path not in saved_values and path in OPTIONAL_HEALTH_FIELDS and path in current_values)
+    }
     declared = set()
     for change in changes:
         validate_contract(change)
         if change.path not in RESUME_ALLOWED or change.path in declared or change.path not in actual_changes:
             raise _incompatible(change.path, 'Change is not a unique, effective allowed override')
-        if not _same(change.old, saved_values[change.path]) or not _same(change.new, current_values[change.path]) or not change.reason.strip():
+        expected_old = saved_values.get(change.path, LEAVES.get(change.path))
+        if not _same(change.old, expected_old) or not _same(change.new, current_values[change.path]) or not change.reason.strip():
             raise _incompatible(change.path, 'Change record differs from effective configuration or lacks a reason')
         declared.add(change.path)
     if declared != actual_changes:

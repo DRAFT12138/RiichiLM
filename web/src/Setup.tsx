@@ -3,16 +3,13 @@ import {
   ArrowLeft,
   ArrowRight,
   Bot,
-  Check,
   ChevronDown,
+  ChevronRight,
   Cpu,
-  Layers3,
-  Play,
+  Dices,
   RefreshCw,
   Search,
-  Shuffle,
   UserRound,
-  Wind,
 } from "lucide-react";
 import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import type { Catalog, Mode, SetupConfig } from "./types";
@@ -25,6 +22,16 @@ const victoryArt = import.meta.glob<string>("./assets/illustrations/victory-*.we
   import: "default",
 });
 const characterVictoryArtwork = (id: number) => victoryArt[`./assets/illustrations/victory-${id}.webp`];
+
+function readReducedMotion(): boolean {
+  try {
+    return localStorage.getItem("riichilm.reducedMotion") === "true";
+  } catch {
+    return false;
+  }
+}
+
+const PETAL_INDICES = [0, 1, 2, 3, 4, 5] as const;
 
 function useCatalogOptions(catalog: Catalog) {
   const { t, locale } = useI18n();
@@ -92,16 +99,39 @@ export function Setup({
   const { mode, opponents, spectator, primary, temperature, top_p } = config;
   const configLocked = pending || createUncertain;
   const { checkpoints, selectable, checkpointLabels } = useCatalogOptions(catalog);
+  const reducedMotion = readReducedMotion();
 
   const seats = spectator ? [primary, ...opponents] : opponents;
   const seatLabels = spectator ? observerNames : names.slice(1);
   const seatWinds = spectator ? [t("东"), t("南"), t("西"), t("北")] : [t("南"), t("西"), t("北")];
+  const compassWinds = locale === "en" ? ["E", "S", "W", "N"] : [t("东"), t("南"), t("西"), t("北")];
   const invalidSeat = seats.findIndex(
     (id) =>
       id !== "random" &&
       !selectable.some((c) => c.id === id) &&
-      !catalog.llms?.some((c) => c.id === id),
+      !catalog.llms?.some((c) => c.id === id) &&
+      !catalog.mjai_bots?.some((b) => b.id === id),
   );
+
+  const hasAnyModels =
+    selectable.length > 0 ||
+    (catalog.llms?.length ?? 0) > 0 ||
+    (catalog.mjai_bots?.length ?? 0) > 0;
+
+  const recommendedModel = useMemo(() => {
+    if (!selectable.length) return null;
+    const sorted = [...selectable].sort((a, b) => {
+      if (b.step !== a.step) return b.step - a.step;
+      const ta = a.created_at ? Date.parse(a.created_at) : 0;
+      const tb = b.created_at ? Date.parse(b.created_at) : 0;
+      return tb - ta;
+    });
+    const best = sorted[0];
+    return {
+      id: best.id,
+      shortName: best.custom ? best.checkpoint_id : `${best.experiment} · ${best.step.toLocaleString(locale)}`,
+    };
+  }, [selectable, locale]);
 
   function setSeat(index: number, value: string) {
     setConfig((old) =>
@@ -126,9 +156,38 @@ export function Setup({
 
   const allSamePolicy = seats.every((s) => s === seats[0]) ? seats[0] : "";
 
+  const samplingPresets = [
+    { label: t("贪心"), temp: 0, topP: 0.9 },
+    { label: t("均衡"), temp: 0.7, topP: 0.9 },
+    { label: t("发散"), temp: 1.0, topP: 0.95 },
+  ];
+  const matchedPreset = samplingPresets.find(
+    (p) => Math.abs(temperature - p.temp) < 0.001 && Math.abs(top_p - p.topP) < 0.001,
+  );
+  const samplingSummaryText = `${matchedPreset ? matchedPreset.label : t("自定义")} ${temperature} / ${top_p}`;
+
+  function describePolicy(value: string) {
+    if (value === "random") return t("随机策略");
+    if (value.startsWith("llm:")) {
+      return t("大语言模型 · {name}", {
+        name: catalog.llms?.find((c) => c.id === value)?.name || t("请刷新重选"),
+      });
+    }
+    if (value.startsWith("mjai:")) {
+      return t("外部麻将 AI · {name}", {
+        name: catalog.mjai_bots?.find((b) => b.id === value)?.name || t("请刷新重选"),
+      });
+    }
+    const cp = checkpoints.find((c) => c.id === value);
+    if (cp?.custom) return `${t("自定义权重")} · ${cp.checkpoint_id}`;
+    return t("本地 AI 模型 · 训练 {step} 步", {
+      step: cp?.step.toLocaleString(locale) || t("请刷新重选"),
+    });
+  }
+
   function renderPolicySelect(index: number, value: string) {
     return (
-      <div className="select-wrap">
+      <div className="select-wrap seat-select-wrap">
         <select
           id={`opponent-${index}`}
           value={value}
@@ -138,13 +197,15 @@ export function Setup({
             (value === "random"
               ? t("纯随机策略")
               : catalog.llms?.find((llm) => llm.id === value)?.name ||
+                catalog.mjai_bots?.find((b) => b.id === value)?.name ||
                 t("所选策略不可用"))
           }
           onChange={(e) => setSeat(index, e.target.value)}
         >
           {value !== "random" &&
             !selectable.some((c) => c.id === value) &&
-            !catalog.llms?.some((c) => c.id === value) && (
+            !catalog.llms?.some((c) => c.id === value) &&
+            !catalog.mjai_bots?.some((b) => b.id === value) && (
               <option value={value} disabled>
                 {t("已不可用，请重新选择")}
               </option>
@@ -159,6 +220,15 @@ export function Setup({
               ))}
             </optgroup>
           )}
+          {!!catalog.mjai_bots?.length && (
+            <optgroup label={t("外部麻将 AI")}>
+              {catalog.mjai_bots.map((bot) => (
+                <option key={bot.id} value={bot.id}>
+                  AI · {bot.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
           {!!checkpoints.length && (
             <optgroup label={t("训练模型")}>
               {checkpoints.map((cp) => (
@@ -169,7 +239,7 @@ export function Setup({
             </optgroup>
           )}
         </select>
-        <ChevronDown size={14} />
+        <ChevronDown size={14} aria-hidden="true" />
       </div>
     );
   }
@@ -177,10 +247,10 @@ export function Setup({
   function renderSeatCard(index: number, placement: "top" | "left" | "right" | "bottom") {
     const value = seats[index];
     const castIndex = spectator ? index : index + 1;
-    const relHint = spectator ? t("AI席位") : [t("右侧"), t("对面"), t("左侧")][index];
+    const isEast = spectator && index === 0;
     return (
       <section
-        className={`opponent-card seat-slot-${placement}`}
+        className={`opponent-card seat-slot-${placement} ${value !== "random" ? "is-assigned" : ""}`}
         data-seat={castIndex}
         key={index}
       >
@@ -190,38 +260,84 @@ export function Setup({
           </span>
           <div className="opponent-identity">
             <strong>{seatLabels[index]}</strong>
-            <small>
-              {t(characterNames[cast.seats[castIndex]])} · {relHint}
-            </small>
+            <div className="opponent-meta-row">
+              <small>{t(characterNames[cast.seats[castIndex]])}</small>
+              <span className={`seat-marker ${isEast ? "is-dealer" : ""}`}>{seatWinds[index]}</span>
+            </div>
           </div>
-          <span className="seat-marker">{seatWinds[index]}</span>
         </div>
         <label className="sr-only" htmlFor={`opponent-${index}`}>
           {t("{seat}策略", { seat: seatLabels[index] })}
         </label>
         {renderPolicySelect(index, value)}
-        <p className="opponent-note">
-          {value === "random"
-            ? t("随机出牌（从当前可选动作中随机挑选）")
-            : value.startsWith("llm:")
-              ? t("大语言模型 · {name}", {
-                  name: catalog.llms?.find((c) => c.id === value)?.name || t("请刷新重选"),
-                })
-              : t("本地 AI 模型 · 训练 {step} 步", {
-                  step:
-                    checkpoints.find((c) => c.id === value)?.step.toLocaleString(locale) ||
-                    t("请刷新重选"),
-                })}
-        </p>
       </section>
     );
   }
 
   return (
-    <div className="play-lobby">
-      <section className="lobby-stage">
-        <div className="lobby-toolbar">
-          <div className="play-mode-switch" aria-label={t("参与方式")}>
+    <div
+      className={`play-lobby ${pending ? "is-launching" : ""}`}
+      data-motion={reducedMotion ? "reduced" : "standard"}
+    >
+      <section className="lobby-scene" aria-label={t("牌馆向导")}>
+        <div className="lobby-lantern-glow" aria-hidden="true" />
+        <div className="lobby-petals" aria-hidden="true">
+          {PETAL_INDICES.map((i) => (
+            <span key={i} className={`lobby-petal petal-${i}`} />
+          ))}
+        </div>
+
+        <div className="lobby-scene-header">
+          <p className="lobby-scene-eyebrow">
+            {t("四人立直麻将")} · {t("本地运行")}
+          </p>
+          <h1 className="lobby-scene-slogan">
+            {spectator ? t("四家就位，静候开局。") : t("东家，等你入席。")}
+          </h1>
+        </div>
+
+        <div className="lobby-host-stage">
+          <div className="lobby-hero-aura" aria-hidden="true" />
+          <img
+            key={cast.host}
+            className="lobby-host-standee"
+            src={characterVictoryArtwork(cast.host)}
+            alt=""
+            aria-hidden="true"
+          />
+        </div>
+
+        <div className="lobby-scene-footer">
+          <div className="lobby-dialogue">
+            <span className={`welcome-character portrait-${cast.host}`} aria-hidden="true" />
+            <div className="lobby-dialogue-body">
+              <span className="lobby-guide-name">
+                {t(characterNames[cast.host])} · {t("牌馆向导")}
+              </span>
+              <p className="lobby-dialogue-line">
+                {spectator
+                  ? t("四席 AI 已入座，随时可以观战。")
+                  : t("牌局已备好，请东家入座。")}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="shuffle-cast"
+            disabled={configLocked}
+            onClick={shuffleCast}
+          >
+            <Dices size={15} aria-hidden="true" />
+            <span>{t("换一批角色")}</span>
+          </button>
+        </div>
+      </section>
+
+      <aside className="launch-panel">
+        <div className="launch-head">
+          <h2>{t("选择你的牌局")}</h2>
+          <div className="play-mode-switch" role="group" aria-label={t("参与方式")}>
             <button
               type="button"
               aria-pressed={!spectator}
@@ -239,82 +355,66 @@ export function Setup({
               {t("纯 AI 观战")}
             </button>
           </div>
-
-          <div className="mode-grid" role="group" aria-label={t("选择你的牌局")}>
-            {(Object.entries(modes) as [Mode, (typeof modes)[Mode]][]).map(
-              ([key, value], i) => (
-                <button
-                  key={key}
-                  className={`mode-card ${mode === key ? "chosen" : ""}`}
-                  onClick={() => setConfig((old) => ({ ...old, mode: key }))}
-                  disabled={configLocked}
-                  aria-pressed={mode === key}
-                >
-                  <span className="mode-icon">
-                    {i === 0 ? (
-                      <Layers3 size={15} />
-                    ) : i === 1 ? (
-                      <Wind size={15} />
-                    ) : (
-                      <Play size={15} />
-                    )}
-                  </span>
-                  <span className="mode-title">{value.name}</span>
-                  <small className="mode-tag">{value.tag}</small>
-                  <span className="radio-check">
-                    {mode === key && <Check size={10} />}
-                  </span>
-                </button>
-              ),
-            )}
-          </div>
-
-          <button
-            type="button"
-            className="shuffle-cast"
-            disabled={configLocked}
-            onClick={shuffleCast}
-          >
-            <Shuffle size={13} /> {t("换一批角色")}
-          </button>
         </div>
 
-        <div className={`lobby-table opponent-grid ${spectator ? "spectator-grid" : ""}`}>
-          <div className="lobby-hero-host">
-            <div className="lobby-hero-aura" aria-hidden="true" />
-            <img
-              key={cast.host}
-              className="lobby-host-standee"
-              src={characterVictoryArtwork(cast.host)}
-              alt=""
-              aria-hidden="true"
-            />
-            <div className="lobby-guide">
-              <span className={`welcome-character portrait-${cast.host}`} aria-hidden="true" />
-              <div className="lobby-guide-text">
-                <span className="lobby-guide-name">
-                  {t(characterNames[cast.host])} · {t("牌馆向导")}
-                </span>
-                <strong>
-                  {spectator ? t("四家就位，静候开局。") : t("东家，等你入席。")}
-                </strong>
-                <small>
-                  {t("四人立直麻将")} · {t("本地运行")}
-                </small>
-              </div>
+        <div className="mode-grid" role="group" aria-label={t("选择你的牌局")}>
+          {(Object.entries(modes) as [Mode, (typeof modes)[Mode]][]).map(([key, value]) => (
+            <button
+              key={key}
+              type="button"
+              className={`mode-card ${mode === key ? "chosen" : ""}`}
+              onClick={() => setConfig((old) => ({ ...old, mode: key }))}
+              disabled={configLocked}
+              aria-pressed={mode === key}
+            >
+              <span className="mode-title">{value.name}</span>
+              <span className="mode-desc">{value.desc}</span>
+            </button>
+          ))}
+        </div>
+
+        <section className="lobby-seats-section" aria-label={t("落座席位")}>
+          <div className="launch-section-head">
+            <span className="launch-section-title">{t("落座席位")}</span>
+            <div className="launch-section-actions">
+              <button type="button" className="text-button model-lib-link" onClick={onOpenModels}>
+                <Cpu size={14} aria-hidden="true" />
+                {t("本地模型库")} ({selectable.length})
+              </button>
+              <button
+                type="button"
+                className="icon-ghost-btn"
+                aria-label={t("刷新列表")}
+                title={t("刷新列表")}
+                disabled={configLocked || !ready}
+                onClick={refresh}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+              </button>
             </div>
           </div>
 
-          <div className="lobby-roster">
+          <div className={`lobby-table-map opponent-grid ${spectator ? "spectator-grid" : ""}`}>
+            <div className="mini-table-felt" aria-hidden="true">
+              <span className="compass-wind wind-top">{compassWinds[2]}</span>
+              <span className="compass-wind wind-left">{compassWinds[3]}</span>
+              <span className="compass-center-mark" />
+              <span className="compass-wind wind-right">{compassWinds[1]}</span>
+              <span className="compass-wind wind-bottom is-dealer">{compassWinds[0]}</span>
+            </div>
+
             {spectator ? (
               <>
-                {renderSeatCard(0, "bottom")}
-                {renderSeatCard(1, "right")}
                 {renderSeatCard(2, "top")}
                 {renderSeatCard(3, "left")}
+                {renderSeatCard(1, "right")}
+                {renderSeatCard(0, "bottom")}
               </>
             ) : (
               <>
+                {renderSeatCard(1, "top")}
+                {renderSeatCard(2, "left")}
+                {renderSeatCard(0, "right")}
                 <section className="human-seat-card seat-slot-bottom" data-seat={0}>
                   <div className="opponent-top">
                     <span className={`bot-icon portrait-${cast.seats[0]}`} aria-hidden="true">
@@ -322,197 +422,212 @@ export function Setup({
                     </span>
                     <div className="opponent-identity">
                       <strong>{names[0]}</strong>
-                      <small>
-                        {t(characterNames[cast.seats[0]])} · {t("真人")}
-                      </small>
+                      <div className="opponent-meta-row">
+                        <small>
+                          {t(characterNames[cast.seats[0]])} · {t("真人")}
+                        </small>
+                        <span className="seat-marker is-dealer">{t("东")}</span>
+                      </div>
                     </div>
-                    <span className="seat-marker is-dealer">{t("东")}</span>
                   </div>
-                  <p className="human-seat-note">
-                    {t("真人起始东家 · 对局仅保留在当前页面，退出后重新开始")}
-                  </p>
                 </section>
-                {renderSeatCard(0, "right")}
-                {renderSeatCard(1, "top")}
-                {renderSeatCard(2, "left")}
               </>
             )}
           </div>
-        </div>
-      </section>
 
-      <aside className="launch-panel">
-        <div className="launch-head">
-          <h2>{t("选择你的牌局")}</h2>
-          <p>{modes[mode].desc}</p>
-        </div>
-
-        <div className="launch-summary" aria-label={t("牌局配置摘要")}>
-          <div>
-            <span>{t("赛制")}</span>
-            <strong>{modes[mode].name}</strong>
-          </div>
-          <div>
-            <span>{t("参与方式")}</span>
-            <strong>{spectator ? t("纯 AI 观战") : t("真人对战")}</strong>
-          </div>
-          <div>
-            <span>{t("AI 席位")}</span>
-            <strong>
-              {seats.length} {t("席")}
-            </strong>
-          </div>
-        </div>
-
-        <div className="sampling-box" aria-label={t("模型推理采样")}>
-          <div className="sampling-head">
-            <span>{t("模型推理采样")}</span>
-            {(temperature !== 0.7 || top_p !== 0.9) && (
-              <button
-                type="button"
-                className="text-button sampling-reset"
-                disabled={configLocked}
-                onClick={() => setConfig((old) => ({ ...old, temperature: 0.7, top_p: 0.9 }))}
-              >
-                {t("恢复默认")}
-              </button>
+          <div className="lobby-seat-notes">
+            {allSamePolicy ? (
+              allSamePolicy === "random" && !hasAnyModels ? (
+                <p className="opponent-note is-empty-guide">
+                  <span>{t("当前对手为随机策略")}</span>
+                  <span aria-hidden="true"> · </span>
+                  <a
+                    href="https://huggingface.co/Draft12138/RiichiLM-Base"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {t("加载开源 1M 基座权重 →")}
+                  </a>
+                </p>
+              ) : allSamePolicy === "random" && recommendedModel ? (
+                <div className="opponent-note is-recommend">
+                  <span>{spectator ? t("四席 AI：随机策略") : t("三位对手：随机策略")}</span>
+                  <button
+                    type="button"
+                    className="text-button recommend-btn"
+                    disabled={configLocked}
+                    onClick={() => assignAllSeats(recommendedModel.id)}
+                  >
+                    {t("推荐：{name} · 一键入座", { name: recommendedModel.shortName })}
+                  </button>
+                </div>
+              ) : (
+                <p className="opponent-note">
+                  {spectator ? t("四席 AI") : t("三位对手")}：{describePolicy(allSamePolicy)}
+                </p>
+              )
+            ) : (
+              <div className="mixed-seat-notes">
+                {seats.map((value, idx) => (
+                  <p className="opponent-note" key={idx}>
+                    {seatLabels[idx]}：{describePolicy(value)}
+                  </p>
+                ))}
+              </div>
             )}
           </div>
-          <div className="sampling-presets" role="group" aria-label={t("模型推理采样")}>
-            {[
-              { label: t("贪心"), temp: 0, topP: 0.9 },
-              { label: t("均衡"), temp: 0.7, topP: 0.9 },
-              { label: t("发散"), temp: 1.0, topP: 0.95 },
-            ].map((preset) => {
-              const active = Math.abs(temperature - preset.temp) < 0.001 && Math.abs(top_p - preset.topP) < 0.001;
-              return (
-                <button
-                  key={preset.label}
-                  type="button"
-                  className={`sampling-preset ${active ? "is-active" : ""}`}
+
+          {hasAnyModels && (
+            <div className="quick-fill-box">
+              <label htmlFor="quick-fill-all">{t("一键全席")}</label>
+              <div className="select-wrap">
+                <select
+                  id="quick-fill-all"
+                  value={allSamePolicy}
                   disabled={configLocked}
-                  onClick={() => setConfig((old) => ({ ...old, temperature: preset.temp, top_p: preset.topP }))}
+                  onChange={(e) => {
+                    if (e.target.value) assignAllSeats(e.target.value);
+                  }}
                 >
-                  {preset.label}
+                  <option value="" disabled>
+                    {t("全席设为该模型")}…
+                  </option>
+                  <option value="random">{t("纯随机策略")}</option>
+                  {catalog.llms?.map((llm) => (
+                    <option key={llm.id} value={llm.id}>
+                      LLM · {llm.name}
+                    </option>
+                  ))}
+                  {catalog.mjai_bots?.map((bot) => (
+                    <option key={bot.id} value={bot.id}>
+                      MJAI · {bot.name}
+                    </option>
+                  ))}
+                  {selectable.map((cp) => (
+                    <option key={cp.id} value={cp.id}>
+                      {checkpointLabels.get(cp.id)}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={14} aria-hidden="true" />
+              </div>
+            </div>
+          )}
+        </section>
+
+        <details className="sampling-details">
+          <summary className="sampling-summary">
+            <span className="sampling-summary-left">
+              <ChevronRight size={15} className="sampling-chevron" aria-hidden="true" />
+              <span>{t("高级设置")}</span>
+            </span>
+            <span className="sampling-summary-value">{samplingSummaryText}</span>
+          </summary>
+
+          <div className="sampling-box" aria-label={t("模型推理采样")}>
+            <div className="sampling-head">
+              <span>{t("模型推理采样")}</span>
+              {(temperature !== 0.7 || top_p !== 0.9) && (
+                <button
+                  type="button"
+                  className="text-button sampling-reset"
+                  disabled={configLocked}
+                  onClick={() => setConfig((old) => ({ ...old, temperature: 0.7, top_p: 0.9 }))}
+                >
+                  {t("恢复默认")}
                 </button>
-              );
-            })}
-          </div>
-          <div className="sampling-row">
-            <label htmlFor="sampling-temperature">{t("温度 (Temperature)")}</label>
-            <div className="sampling-controls">
-              <input
-                id="sampling-temperature-range"
-                type="range"
-                min={0}
-                max={2}
-                step={0.05}
-                value={temperature}
-                disabled={configLocked}
-                aria-label={t("温度滑块")}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) setConfig((old) => ({ ...old, temperature: Math.max(0, Math.min(2, v)) }));
-                }}
-              />
-              <input
-                id="sampling-temperature"
-                type="number"
-                min={0}
-                max={2}
-                step={0.05}
-                value={temperature}
-                disabled={configLocked}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) setConfig((old) => ({ ...old, temperature: Math.max(0, Math.min(2, v)) }));
-                }}
-              />
+              )}
             </div>
-          </div>
-          <div className="sampling-row">
-            <label htmlFor="sampling-top-p">Top-P</label>
-            <div className="sampling-controls">
-              <input
-                id="sampling-top-p-range"
-                type="range"
-                min={0.05}
-                max={1}
-                step={0.05}
-                value={top_p}
-                disabled={configLocked}
-                aria-label={t("Top-P 滑块")}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) setConfig((old) => ({ ...old, top_p: Math.max(0.05, Math.min(1, v)) }));
-                }}
-              />
-              <input
-                id="sampling-top-p"
-                type="number"
-                min={0.05}
-                max={1}
-                step={0.05}
-                value={top_p}
-                disabled={configLocked}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) setConfig((old) => ({ ...old, top_p: Math.max(0.05, Math.min(1, v)) }));
-                }}
-              />
+            <div className="sampling-presets" role="group" aria-label={t("模型推理采样")}>
+              {samplingPresets.map((preset) => {
+                const active =
+                  Math.abs(temperature - preset.temp) < 0.001 && Math.abs(top_p - preset.topP) < 0.001;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className={`sampling-preset ${active ? "is-active" : ""}`}
+                    disabled={configLocked}
+                    onClick={() =>
+                      setConfig((old) => ({ ...old, temperature: preset.temp, top_p: preset.topP }))
+                    }
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
-          </div>
-          <small className="sampling-hint">{t("作用于本地模型 · 0 为贪心，推荐 0.7 / 0.9")}</small>
-        </div>
-
-        {(selectable.length > 0 || (catalog.llms?.length ?? 0) > 0) && (
-          <div className="quick-fill-box">
-            <label htmlFor="quick-fill-all">{t("一键全席")}</label>
-            <div className="select-wrap">
-              <select
-                id="quick-fill-all"
-                value={allSamePolicy}
-                disabled={configLocked}
-                onChange={(e) => {
-                  if (e.target.value) assignAllSeats(e.target.value);
-                }}
-              >
-                <option value="" disabled>
-                  {t("全席设为该模型")}…
-                </option>
-                <option value="random">{t("纯随机策略")}</option>
-                {catalog.llms?.map((llm) => (
-                  <option key={llm.id} value={llm.id}>
-                    LLM · {llm.name}
-                  </option>
-                ))}
-                {selectable.map((cp) => (
-                  <option key={cp.id} value={cp.id}>
-                    {checkpointLabels.get(cp.id)}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={14} />
+            <div className="sampling-row">
+              <label htmlFor="sampling-temperature">{t("温度 (Temperature)")}</label>
+              <div className="sampling-controls">
+                <input
+                  id="sampling-temperature-range"
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={temperature}
+                  disabled={configLocked}
+                  aria-label={t("温度滑块")}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v))
+                      setConfig((old) => ({ ...old, temperature: Math.max(0, Math.min(2, v)) }));
+                  }}
+                />
+                <input
+                  id="sampling-temperature"
+                  type="number"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={temperature}
+                  disabled={configLocked}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v))
+                      setConfig((old) => ({ ...old, temperature: Math.max(0, Math.min(2, v)) }));
+                  }}
+                />
+              </div>
             </div>
+            <div className="sampling-row">
+              <label htmlFor="sampling-top-p">Top-P</label>
+              <div className="sampling-controls">
+                <input
+                  id="sampling-top-p-range"
+                  type="range"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  value={top_p}
+                  disabled={configLocked}
+                  aria-label={t("Top-P 滑块")}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v))
+                      setConfig((old) => ({ ...old, top_p: Math.max(0.05, Math.min(1, v)) }));
+                  }}
+                />
+                <input
+                  id="sampling-top-p"
+                  type="number"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  value={top_p}
+                  disabled={configLocked}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v))
+                      setConfig((old) => ({ ...old, top_p: Math.max(0.05, Math.min(1, v)) }));
+                  }}
+                />
+              </div>
+            </div>
+            <small className="sampling-hint">{t("作用于本地模型 · 0 为贪心，推荐 0.7 / 0.9")}</small>
           </div>
-        )}
-
-        <div className="launch-links">
-          <button type="button" className="button light" onClick={onOpenModels}>
-            <Cpu size={14} />
-            {t("本地模型库")} ({selectable.length})
-          </button>
-          <button
-            type="button"
-            className="button light launch-refresh"
-            aria-label={t("刷新列表")}
-            title={t("刷新列表")}
-            disabled={configLocked || !ready}
-            onClick={refresh}
-          >
-            <RefreshCw size={14} />
-          </button>
-        </div>
+        </details>
 
         {ready && invalidSeat !== -1 && (
           <p className="launch-error" role="status">
@@ -523,6 +638,15 @@ export function Setup({
         )}
 
         <div className="launch-cta">
+          <p className="launch-summary-line" aria-label={t("牌局配置摘要")}>
+            <span>{modes[mode].name}</span>
+            <span aria-hidden="true"> · </span>
+            <span>{spectator ? t("纯 AI 观战") : t("真人对战")}</span>
+            <span aria-hidden="true"> · </span>
+            <span>
+              {seats.length} {t("席")}
+            </span>
+          </p>
           <button
             className="button primary start-button"
             disabled={!ready || pending || invalidSeat !== -1}
@@ -537,7 +661,7 @@ export function Setup({
                   : spectator
                     ? t("开始观战")
                     : t("开始对局")}
-            <ArrowRight size={17} />
+            <ArrowRight size={18} aria-hidden="true" />
           </button>
           <small className="launch-footnote">
             {t("仅本页内存运行 · 不保存对局历史")} ·{" "}

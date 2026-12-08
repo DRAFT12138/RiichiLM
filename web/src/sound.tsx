@@ -59,17 +59,73 @@ export function playCue(cue: Cue) {
 export function SoundControl() {
   const { t } = useI18n();
   useSyncExternalStore(subscribe, () => `${enabled}:${volume}`);
-  const [open, setOpen] = useState(false);
-  return <div className="sound-control">
-    <button type="button" className="table-tool sound-toggle" aria-label={t(enabled ? "关闭音效" : "开启音效")} aria-pressed={enabled}
-      title={t(enabled ? "关闭音效" : "开启音效")} onClick={() => {
-        enabled = !enabled; update(); void unlock().then(() => playCue("turn"));
-      }}>{enabled ? <Volume2 size={17} /> : <VolumeX size={17} />}</button>
-    <button type="button" className="sound-settings" aria-label={t("音量设置")} aria-expanded={open} onClick={() => setOpen(!open)}>⌄</button>
-    {open && <label className="sound-popover">{t("音效音量")}<input type="range" aria-label={t("音效音量")} min="0" max="1" step="0.05" value={volume}
-      onChange={(event) => { volume = Number(event.target.value); update(); }} onPointerUp={() => playCue("turn")} />
-      <small>{Math.round(volume * 100)}%</small></label>}
-  </div>;
+  const [pinned, setPinned] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const open = pinned || hovered;
+
+  useEffect(() => {
+    if (!pinned) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setPinned(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [pinned]);
+
+  return (
+    <div
+      ref={rootRef}
+      className={`sound-control ${open ? "is-open" : ""}`}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <button
+        type="button"
+        className="table-tool sound-toggle"
+        aria-label={t(enabled ? "关闭音效" : "开启音效")}
+        aria-pressed={enabled}
+        title={t(enabled ? "关闭音效" : "开启音效")}
+        onClick={() => {
+          enabled = !enabled;
+          update();
+          void unlock().then(() => playCue("turn"));
+        }}
+      >
+        {enabled ? <Volume2 size={17} /> : <VolumeX size={17} />}
+      </button>
+      <button
+        type="button"
+        className="sound-settings"
+        aria-label={t("音量设置")}
+        aria-expanded={open}
+        onClick={() => setPinned((prev) => !prev)}
+      >
+        <span aria-hidden="true">⌄</span>
+      </button>
+      {open && (
+        <label className="sound-popover">
+          {t("音效音量")}
+          <input
+            type="range"
+            aria-label={t("音效音量")}
+            min="0"
+            max="1"
+            step="0.05"
+            value={volume}
+            onChange={(event) => {
+              volume = Number(event.target.value);
+              update();
+            }}
+            onPointerUp={() => playCue("turn")}
+          />
+          <small>{Math.round(volume * 100)}%</small>
+        </label>
+      )}
+    </div>
+  );
 }
 export function useTableSound(table: Table) {
   const previous = useRef<Table | null>(null);

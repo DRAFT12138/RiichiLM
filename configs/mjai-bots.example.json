@@ -1,0 +1,20 @@
+[
+  {
+    "id": "local_mjai_bot",
+    "name": "Local MJAI Bot (Example)",
+    "command": [
+      ".venv/bin/python",
+      "-m",
+      "mahjong",
+      "serve-mjai",
+      "--model",
+      "weights:weights/riichilm-base-1m.pt",
+      "--device",
+      "cpu"
+    ],
+    "protocol": "mjai-can-act",
+    "startup_timeout": 30.0,
+    "request_timeout": 15.0,
+    "include_meta": true
+  }
+]

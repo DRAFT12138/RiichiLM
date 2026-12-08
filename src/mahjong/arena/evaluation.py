@@ -5,6 +5,7 @@ from dataclasses import asdict
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import time
 import traceback
@@ -17,11 +18,12 @@ from mahjong.inference.sampling import (
 )
 from .llm import LLMPlayer, PROMPT_VERSION, SYSTEM_PROMPT, load_llm_configs
 from .loop import DecisionLoop
+from .mjai_bot import MjaiBotPlayer, load_mjai_bot_configs
 from .players import ModelPlayer, RandomPlayer, load_model_policy
 
 
 def run_match(bridge, players, *, seed, single_round=False, decision_timeout=120,
-              max_windows=20000, cancel=None):
+              max_windows=20000, cancel=None, export_mjai_path=None):
     """The caller binds four controllers before reset. No Web/session/IPC required."""
     if any(p is None for p in players) or type(max_windows) is not int or max_windows <= 0:
         raise MahjongError("CONFIG_INVALID", "离线评估需要四席自动玩家及正数窗口上限")
@@ -52,6 +54,13 @@ def run_match(bridge, players, *, seed, single_round=False, decision_timeout=120
                 raise MahjongError("EVALUATION_FAILED", "对局超过窗口预算")
             loop.apply(pending)
             windows += 1
+        if export_mjai_path is not None and status == "complete":
+            out_path = Path(export_mjai_path)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
+            lines = [json.dumps(ev, ensure_ascii=False, separators=(",", ":")) for ev in bridge.export_mjai_log()]
+            tmp_path.write_text("\n".join(lines) + "\n")
+            os.replace(tmp_path, out_path)
     except MahjongError as exc:
         status = "cancelled" if exc.code == "CANCELLED" else "failed"
         error = dict(code=exc.code, message=exc.message, phase=exc.phase,
@@ -59,6 +68,14 @@ def run_match(bridge, players, *, seed, single_round=False, decision_timeout=120
     except Exception as exc:
         error = dict(code="EVALUATION_FAILED", message=f"评估执行失败（{type(exc).__name__}）",
                      exception_type=type(exc).__name__, traceback=traceback.format_exc())
+    finally:
+        for player in players:
+            close_fn = getattr(player, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
     style_stats = None
     if status == "complete":
         try:
@@ -70,8 +87,43 @@ def run_match(bridge, players, *, seed, single_round=False, decision_timeout=120
     return dict(status=status, error=error, seed=seed, rounds=rounds, windows=windows,
                 seconds=time.monotonic() - started, scores=scores, ranks=ranks,
                 unclaimed_kyotaku=pool, decisions=loop.decisions,
-                llm_stats=[deepcopy(getattr(p, "stats", None)) for p in players],
+                llm_stats=[deepcopy(p.stats) if isinstance(p, LLMPlayer) else None for p in players],
+                bot_stats=[deepcopy(p.stats) if isinstance(p, MjaiBotPlayer) else None for p in players],
                 style_stats=style_stats)
+
+
+_ORIGINAL_RUN_MATCH = run_match
+
+
+def _resolve_arena_device(requested_device, player_specs):
+    if requested_device != "auto":
+        return requested_device
+    if any(spec.startswith(("checkpoint:", "weights:", "actor:")) for spec in player_specs):
+        import torch
+
+        if torch.cuda.is_available() and torch.cuda.is_bf16_supported():
+            return "cuda:0"
+    return "cpu"
+
+
+def _compute_auto_num_tables(memory_budget, player_specs, num_unique_models, total_matches):
+    import torch
+
+    if memory_budget.device != "cuda:0" or not torch.cuda.is_available():
+        return 1
+    memory_budget.refresh()
+    limit = memory_budget.limit_bytes
+    if limit is None:
+        free, _ = torch.cuda.mem_get_info("cuda:0")
+        reserved = torch.cuda.memory_reserved("cuda:0")
+        limit = free + reserved
+    allocated = torch.cuda.memory_allocated("cuda:0")
+    headroom = int(2.0 * 2**30) + num_unique_models * 220 * 2**20
+    avail_for_kv = max(0, int(limit) - int(allocated) - headroom)
+    model_seats = max(1, sum(1 for s in player_specs if s.startswith(("checkpoint:", "weights:", "actor:"))))
+    per_table_bytes = model_seats * 128 * 2**20
+    max_safe = max(1, min(24, avail_for_kv // per_table_bytes))
+    return max(1, min(total_matches, max_safe))
 
 
 def evaluate_cli(options, *, cancel=None, on_match=None):
@@ -84,15 +136,34 @@ def evaluate_cli(options, *, cancel=None, on_match=None):
             or options.max_windows <= 0 or len(set(options.seeds)) != len(options.seeds)
             or any(not 0 <= seed < 2**32 for seed in options.seeds)):
         raise MahjongError("CONFIG_INVALID", "评估需要有限正数时限、窗口预算及不重复的32位无符号种子")
+    num_tables_opt = getattr(options, "num_tables", None)
+    max_batch_opt = getattr(options, "max_batch_size", None)
+    batch_wait_opt = getattr(options, "batch_wait_ms", 2.0)
+    env_workers_opt = getattr(options, "env_workers", None)
+    if num_tables_opt is not None and (type(num_tables_opt) is not int or num_tables_opt < 1):
+        raise MahjongError("CONFIG_INVALID", "num_tables 必须为正整数")
+    if max_batch_opt is not None and (type(max_batch_opt) is not int or max_batch_opt < 1):
+        raise MahjongError("CONFIG_INVALID", "max_batch_size 必须为正整数")
+    if (isinstance(batch_wait_opt, bool) or not isinstance(batch_wait_opt, (int, float))
+            or not math.isfinite(batch_wait_opt) or batch_wait_opt < 0):
+        raise MahjongError("CONFIG_INVALID", "batch_wait_ms 必须为非负有限数字")
+    if env_workers_opt is not None and (type(env_workers_opt) is not int or env_workers_opt < 0):
+        raise MahjongError("CONFIG_INVALID", "env_workers 必须为非负整数")
     temperature, top_p = validate_sampling_params(
         getattr(options, "temperature", DEFAULT_INFERENCE_TEMPERATURE),
         getattr(options, "top_p", DEFAULT_INFERENCE_TOP_P),
     )
+
     output = Path(options.output)
     if output.exists():
         raise MahjongError("CONFIG_INVALID", "评估报告已存在，请使用新路径")
-    memory_budget = ModelMemoryBudget(options.device, getattr(options, 'gpu_memory_gib', 16.))
-    configs, policies, identities = load_llm_configs(options.llm_config), {}, []
+    device = _resolve_arena_device(getattr(options, "device", "auto"), options.players)
+    memory_budget = ModelMemoryBudget(device, getattr(options, 'gpu_memory_gib', 16.))
+    configs = load_llm_configs(options.llm_config)
+    mjai_configs = load_mjai_bot_configs(getattr(options, "mjai_bot_config", None))
+    export_mjai_dir = getattr(options, "export_mjai_dir", None)
+    export_dir_path = None if export_mjai_dir is None else Path(export_mjai_dir)
+    policies, identities = {}, []
     sources, source_identities = {}, {}
     for spec in options.players:
         if spec == "random":
@@ -100,6 +171,10 @@ def evaluate_cli(options, *, cancel=None, on_match=None):
         elif spec in configs:
             identities.append(dict(kind="llm", **configs[spec].public(),
                                    config=asdict(configs[spec])))
+        elif spec in mjai_configs:
+            identities.append(dict(kind="mjai_bot", **mjai_configs[spec].public()))
+        elif spec.startswith("mjai:"):
+            raise MahjongError("CONFIG_INVALID", f"MJAI Bot 策略未配置: {spec}")
         elif spec.startswith(("checkpoint:", "weights:", "actor:")):
             prefix, path = spec.split(':', 1)
             kind = prefix
@@ -108,7 +183,7 @@ def evaluate_cli(options, *, cancel=None, on_match=None):
             path = Path(path).resolve()
             key = (kind, str(path))
             if key not in sources:
-                policy = load_model_policy(path, kind=kind, device=options.device, memory_budget=memory_budget)
+                policy = load_model_policy(path, kind=kind, device=device, memory_budget=memory_budget)
                 if kind == 'checkpoint':
                     policy.verify_training_profile(profile_for("hanchan"))
                     source = policy.source
@@ -133,46 +208,140 @@ def evaluate_cli(options, *, cancel=None, on_match=None):
             policies[spec] = sources[key]
             identities.append(deepcopy(source_identities[key]))
         else:
-            raise MahjongError("CONFIG_INVALID", "玩家必须为 random、已配置的 llm:<id>、checkpoint:<目录>、weights:<文件> 或 actor:<目录>")
-    outcomes = []
-    for seed in options.seeds:
-        for rotation in range(4 if options.rotate else 1):
-            order = [(seat - rotation) % 4 for seat in range(4)]
-            bridge = ArenaDecisionBridge(profile_for(options.mode), model_binding_digest="arena-non-model")
-            players, controllers = [], []
-            for seat, index in enumerate(order):
-                spec = options.players[index]
-                if spec == "random":
-                    derived = int.from_bytes(hashlib.sha256(f"arena/random/v1:{seed}:{seat}".encode()).digest(), "big")
-                    players.append(RandomPlayer(derived))
-                    controllers.append(("random", None))
-                elif spec in configs:
-                    players.append(LLMPlayer(configs[spec]))
-                    controllers.append(("llm", None))
-                else:
-                    derived = int.from_bytes(hashlib.sha256(f"arena/model-sampling/v1:{seed}:{seat}".encode()).digest()[:8], "big")
-                    players.append(ModelPlayer(policies[spec], seed=derived, memory_budget=memory_budget,
-                                               temperature=temperature, top_p=top_p))
-                    controllers.append(("model", policies[spec]))
-            bridge.bind_controllers(controllers)
-            print(f"seed={seed} rotation={rotation} started", flush=True)
-            outcome = run_match(bridge, players, seed=seed, single_round=options.mode == "single",
-                                decision_timeout=options.decision_timeout,
-                                max_windows=options.max_windows, cancel=cancel)
-            outcome.update(rotation=rotation, player_indices=order,
-                           prefix_cache=[p.prefix_cache.snapshot() if isinstance(p, ModelPlayer) else None for p in players],
-                           model_sampling_seeds=[p.generator.initial_seed() if isinstance(p, ModelPlayer) else None for p in players])
-            outcomes.append(outcome)
-            print(f"seed={seed} rotation={rotation} {outcome['status']} windows={outcome['windows']} scores={outcome['scores']}", flush=True)
+            raise MahjongError("CONFIG_INVALID", "玩家必须为 random、已配置的 llm:<id>、mjai:<id>、checkpoint:<目录>、weights:<文件> 或 actor:<目录>")
+
+    total_matches = len(options.seeds) * (4 if options.rotate else 1)
+    use_batched = (
+        run_match is _ORIGINAL_RUN_MATCH
+        and total_matches > 0
+        and (
+            (device == "cuda:0" and bool(policies))
+            or (num_tables_opt is not None and num_tables_opt > 1)
+            or (env_workers_opt is not None and env_workers_opt >= 1)
+        )
+    )
+
+    eval_started = time.monotonic()
+    backend_stats = {}
+    if use_batched:
+        try:
+            from .batched_eval import run_arena_matches
+        except ImportError:
+            use_batched = False
+
+    if use_batched:
+        if num_tables_opt is not None:
+            effective_tables = min(total_matches, num_tables_opt)
+        elif device == "cuda:0" and policies:
+            effective_tables = _compute_auto_num_tables(memory_budget, options.players, len(sources), total_matches)
+        else:
+            effective_tables = min(total_matches, max(1, (os.cpu_count() or 4) // 2))
+        effective_max_batch = max_batch_opt if max_batch_opt is not None else min(32, max(8, effective_tables * 2))
+        if env_workers_opt is not None:
+            effective_env_workers = env_workers_opt
+        elif effective_tables >= 2 and not configs and not mjai_configs:
+            effective_env_workers = min(effective_tables, max(2, (os.cpu_count() or 4) // 2), 8)
+        else:
+            effective_env_workers = 0
+
+        print(
+            f"arena-evaluate batched: device={device} matches={total_matches} "
+            f"tables={effective_tables} max_batch={effective_max_batch} env_workers={effective_env_workers}",
+            flush=True,
+        )
+
+        def _wrapped_on_match(outcome, idents):
+            print(
+                f"seed={outcome['seed']} rotation={outcome['rotation']} {outcome['status']} "
+                f"windows={outcome['windows']} scores={outcome['scores']}",
+                flush=True,
+            )
             if outcome['error'] is not None:
-                print(json.dumps(dict(seed=seed, rotation=rotation, error=outcome['error']),
+                print(json.dumps(dict(seed=outcome['seed'], rotation=outcome['rotation'], error=outcome['error']),
                                  ensure_ascii=False), flush=True)
             if on_match is not None:
-                on_match(deepcopy(outcome), deepcopy(identities))
-            if outcome["status"] == "cancelled":
+                on_match(outcome, idents)
+
+        outcomes, backend_stats = run_arena_matches(
+            seeds=options.seeds,
+            rotate=options.rotate,
+            player_specs=options.players,
+            llm_configs=configs,
+            mjai_configs=mjai_configs,
+            policies=policies,
+            identities=identities,
+            mode=options.mode,
+            device=device,
+            decision_timeout=options.decision_timeout,
+            max_windows=options.max_windows,
+            num_tables=effective_tables,
+            max_batch_size=effective_max_batch,
+            batch_wait_ms=float(batch_wait_opt),
+            env_workers=effective_env_workers,
+            memory_budget=memory_budget,
+            temperature=temperature,
+            top_p=top_p,
+            export_mjai_dir=export_dir_path,
+            cancel=cancel,
+            on_match=_wrapped_on_match,
+        )
+    else:
+        outcomes = []
+        for seed in options.seeds:
+            for rotation in range(4 if options.rotate else 1):
+                order = [(seat - rotation) % 4 for seat in range(4)]
+                bridge = ArenaDecisionBridge(profile_for(options.mode), model_binding_digest="arena-non-model")
+                players, controllers = [], []
+                for seat, index in enumerate(order):
+                    spec = options.players[index]
+                    if spec == "random":
+                        derived = int.from_bytes(hashlib.sha256(f"arena/random/v1:{seed}:{seat}".encode()).digest(), "big")
+                        players.append(RandomPlayer(derived))
+                        controllers.append(("random", None))
+                    elif spec in configs:
+                        players.append(LLMPlayer(configs[spec]))
+                        controllers.append(("llm", None))
+                    elif spec in mjai_configs:
+                        players.append(MjaiBotPlayer(mjai_configs[spec], bridge=bridge, seat=seat))
+                        controllers.append(("mjai_bot", None))
+                    else:
+                        derived = int.from_bytes(hashlib.sha256(f"arena/model-sampling/v1:{seed}:{seat}".encode()).digest()[:8], "big")
+                        players.append(ModelPlayer(policies[spec], seed=derived, memory_budget=memory_budget,
+                                                   temperature=temperature, top_p=top_p))
+                        controllers.append(("model", policies[spec]))
+                bridge.bind_controllers(controllers)
+                print(f"seed={seed} rotation={rotation} started", flush=True)
+                mjai_path = None if export_dir_path is None else export_dir_path / f"seed-{seed}-rot-{rotation}.jsonl"
+                outcome = run_match(bridge, players, seed=seed, single_round=options.mode == "single",
+                                    decision_timeout=options.decision_timeout,
+                                    max_windows=options.max_windows, cancel=cancel,
+                                    export_mjai_path=mjai_path)
+                outcome.update(rotation=rotation, player_indices=order,
+                               prefix_cache=[p.prefix_cache.snapshot() if isinstance(p, ModelPlayer) else None for p in players],
+                               model_sampling_seeds=[p.generator.initial_seed() if isinstance(p, ModelPlayer) else None for p in players])
+                outcomes.append(outcome)
+                print(f"seed={seed} rotation={rotation} {outcome['status']} windows={outcome['windows']} scores={outcome['scores']}", flush=True)
+                if outcome['error'] is not None:
+                    print(json.dumps(dict(seed=seed, rotation=rotation, error=outcome['error']),
+                                     ensure_ascii=False), flush=True)
+                if on_match is not None:
+                    on_match(deepcopy(outcome), deepcopy(identities))
+                if outcome["status"] == "cancelled":
+                    break
+            if outcomes[-1]["status"] == "cancelled":
                 break
-        if outcomes[-1]["status"] == "cancelled":
-            break
+
+    elapsed = max(1e-6, time.monotonic() - eval_started)
+    tot_dec = sum(sum(o.get("decisions") or ()) for o in outcomes)
+    batches = backend_stats.get("batches", 0)
+    avg_b = (backend_stats["batched_items"] / batches) if batches else 0.0
+    print(
+        f"吞吐统计: games={len(outcomes)} wall={elapsed:.2f}s "
+        f"({elapsed / max(1, len(outcomes)):.2f}s/game, {tot_dec / elapsed:.1f} dec/s"
+        + (f", avg_batch={avg_b:.1f}, max_batch={backend_stats.get('max_batch_observed', 0)}" if batches else "")
+        + ")",
+        flush=True,
+    )
     # Only complete seed groups enter summaries. Four rotations of one seed do
     # not become four independent observations, and failed matches do not vanish.
     groups = []
@@ -198,7 +367,9 @@ def evaluate_cli(options, *, cancel=None, on_match=None):
                   strength_claim=False,
                   gpu_memory=memory_budget.snapshot(),
                   model_summaries=model_summaries(identities, outcomes, groups,
-                                                 profile_for(options.mode)['initial_scores']))
+                                                 profile_for(options.mode)['initial_scores']),
+                  bot_summaries=_kind_summaries('mjai_bot', identities, outcomes, groups,
+                                                profile_for(options.mode)['initial_scores']))
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x") as stream:
         json.dump(report, stream, ensure_ascii=False, indent=2, allow_nan=False)
@@ -207,14 +378,14 @@ def evaluate_cli(options, *, cancel=None, on_match=None):
     return 0 if report["failed_matches"] == 0 else 1
 
 
-def model_summaries(identities, outcomes, groups, initial_scores):
-    """Group repeated model seats; only fully completed seed groups count."""
+def _kind_summaries(target_kind, identities, outcomes, groups, initial_scores):
+    """Group repeated seats by identity for one participant kind."""
     from mahjong.bench.metrics import aggregate_style_stats, seed_group_bootstrap_ci
     from mahjong.inference.policy import digest
 
     entries = {}
     for index, identity in enumerate(identities):
-        if identity['kind'] != 'model':
+        if identity['kind'] != target_kind:
             continue
         key = digest(identity)
         if key not in entries:
@@ -230,14 +401,14 @@ def model_summaries(identities, outcomes, groups, initial_scores):
         seed = match['seed']
         for seat, index in enumerate(match['player_indices']):
             identity = identities[index]
-            if identity['kind'] != 'model':
+            if identity['kind'] != target_kind:
                 continue
             row = entries[digest(identity)]
             net = match['scores'][seat] - initial_scores[seat]
             row['appearances'] += 1
             row['total_score'] += match['scores'][seat]
             row['net_points'] += net
-            row['group_nets'].setdefault(seed, []).append(float(net))
+            row['group_nets'].setdefault(seed, []).append(net)
             if match['ranks'] is not None:
                 r = match['ranks'][seat]
                 row['ranks'].append(r)
@@ -272,3 +443,8 @@ def model_summaries(identities, outcomes, groups, initial_scores):
         )
         result.append(row)
     return result
+
+
+def model_summaries(identities, outcomes, groups, initial_scores):
+    """Group repeated model seats; only fully completed seed groups count."""
+    return _kind_summaries('model', identities, outcomes, groups, initial_scores)

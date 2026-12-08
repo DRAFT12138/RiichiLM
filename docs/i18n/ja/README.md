@@ -30,14 +30,15 @@
 | **長い文脈の共有** | 同じ局・視点の最大八つの判断で学習の幹を共有。条件を満たす GPU BF16 実行では、層全体のコンパイル、fused Adam、投影の統合、CPU 先読みを使います。 |
 | **GPU 1枚で学習** | 既定の約1.0148億パラメータのモデルは単一GPUで学習できます。BF16学習の実測ピークは割り当て4.12 GiB／予約6.45 GiB。参考環境とスループットは下記をご覧ください。 |
 | **学習状態を保って再開** | checkpoint にモデル、optimizer、RNG、進捗、データ位置を保存。RL は READY/PREPARED のラウンド境界から復帰し、中断した処理を再計算できます。 |
-| **動く方策を観察** | 京都漆黒と翡翠を基調とした React/TypeScript の対局・四 AI 観戦卓（独立した対局ロビー／モデルライブラリタブ付き）。各席で自前 NTP checkpoint、カスタム `.pt` 重み、外部 LLM、ランダム戦略を組み合わせ、全席一括設定、`temperature`・`top-p` サンプリング調整、ミニ卓プレビュー、効果音、実行デバイス表示に対応します。 |
-| **英・中・日の三言語** | ブラウザー言語の自動検出と手動保存に加え、ドラ光沢、直近打牌・ツモ切り区別、鳴き元の向き反映、中央クリック／`D` での点差表示、ホバー枚数表示（`x/4`）、鳴きカットイン、キーボード・観戦操作を備えます。 |
+| **動く方策を観察** | 京都漆黒と翡翠を基調とした React/TypeScript の対局・四 AI 観戦卓（対局ロビーの 4 席卓図、モデルライブラリ、**牌譜検討**、**ベンチマーク**の 4 タブ構成）。各席で自前 NTP checkpoint、カスタム `.pt` 重み、外部 LLM、外部 `mjai:<id>` Bot、ランダム戦略を組み合わせ、全席一括設定、`temperature`・`top-p` 調整、聴牌・フリテン表示、効果音に対応します。 |
+| **英・中・日のフルスクリーン卓** | ブラウザー言語の自動検出・手動保存と `100dvh` フルスクリーン表示に加え、ドラ光沢、直近打牌・ツモ切り区別、鳴き元の向き反映、中央クリック／`D` での点差表示、ホバー枚数表示（`x/4`）、鳴きカットイン、キーボード・観戦操作を備えます。 |
+| **オフライン検討・ベンチマーク** | MJAI ログや天鳳 JSON を再生・変換し（`mahjong review`、`mahjong review-convert`）、厳密な合法行動確率診断や 2 モデル並置比較（TV 距離・JS ダイバージェンス）、`mahjong bench` 評価、`mahjong serve-mjai` による外部 MJAI 連携を実行できます。 |
 
 ## 画面紹介
 
 ![RiichiLM 対局ロビー](../../../assets/screenshots/lobby-en.png)
 
-人間対局（東家）と四 AI 観戦を切り替え、一局練習・東風戦・半荘戦を選択し、ミニ卓プレビューを確認しながら各席または全席の方策を指定できます。キャラクターと方策は独立しており、ローカル画面にアカウントは不要です。
+人間対局（東家）と四 AI 観戦を切り替え、一局練習・東風戦・半荘戦を選択し、4 席配置図で各席または全席の方策を指定でき、上部タブからモデルライブラリ・牌譜検討・ベンチマークにも移動できます。キャラクターと方策は独立しており、ローカル画面にアカウントは不要です。
 
 ![RiichiLM AI 観戦卓](../../../assets/screenshots/spectator-en.png)
 
@@ -66,9 +67,9 @@
   --device cpu --output outputs/rl
 ```
 
-`training.max_updates` は再開時も**絶対的な総更新数**です。新規事前学習の既定値は GPU BF16 です。適切な小規模設定では `runtime.device=cpu runtime.precision=32-true` で CPU FP32 を選べます。完全な再開では保存時の精度・デバイス条件を引き継ぎ、モデル・データ・設定・状態形式の互換性が必要です。実行環境の変更で数値結果が変わる場合があります。
+`training.max_updates` は再開時も**絶対的な総更新数**です。新規事前学習の既定値は GPU BF16 です。適切な小規模設定では `runtime.device=cpu runtime.precision=32-true` で CPU FP32 を選べます。完全な再開では保存時の精度・デバイス条件を引き継ぎ、モデル・データ・設定・状態形式の互換性が必要です。実行環境の変更で数値結果が変わる場合があります。事前学習の診断には `observability.internal_health_level=basic` または `sampled`（既定 `off`）を指定し、勾配ノルム・更新幅・合法行動エントロピー・各層活性値を記録できます。
 
-現在の RL 初期化には互換 NTP checkpoint と、その識別情報の検証に使う元の処理済み学習コーパスが必要です。任意の単独 Actor ファイルで代用できるわけではありません。Web のモデル選択と `arena-evaluate` は現在 NTP checkpoint とカスタム `.pt`/`.pth` 重みに対応し、RL Actor スナップショットには未対応です。
+現在の RL 初期化には互換 NTP checkpoint と、その識別情報の検証に使う元の処理済み学習コーパスが必要です。任意の単独 Actor ファイルで代用できるわけではありません。CLI の `arena-evaluate` および `mahjong bench` では `actor:<ディレクトリ>` で読込専用 RL Actor スナップショットを読み込めますが、Web のモデル選択画面は現在 NTP checkpoint とカスタム `.pt`/`.pth` 重みのみ対応しており、RL Actor スナップショットには未対応です。
 
 ### 参考ハードウェアと計算スループット
 
@@ -130,7 +131,7 @@ Web と CLI のモデルプレイヤーは席ごとに prefix KV を保持し、
 
 自前の Qwen3 方策重みは `.pt`／`.pth` を `weights/` に置いてモデル一覧を更新するか、`--weights-root /path/to/weights` で指定します。公開済みのベースモデルを試す場合は、[Hugging Face](https://huggingface.co/Draft12138/RiichiLM-Base) から `riichilm-base-1m.pt`（または `riichilm-base-500k.pt`）を `weights/` にダウンロードしてください（`hf download Draft12138/RiichiLM-Base riichilm-base-1m.pt --local-dir weights`）。学習用 `state.pt`、推論用エクスポート、裸の `state_dict` に対応し、run メタデータ・学習データ・指紋の一致を要求しません。テンソルとネットワーク構造の互換性は必要です。裸の重みは現在の v2 入力、8192 token、RoPE theta 1000000 を既定とし、同名の `.json` モデル設定で変更できます。`.venv/bin/python -m mahjong export-weights --checkpoint /path/to/state.pt --output weights/my-policy.pt` で optimizer と復帰状態を除去し、テンソル精度と元ファイルを保持します。
 
-`arena-evaluate` でブラウザーを使わずに四 AI 対局を実行できます。プレイヤーは `weights:<ファイル>`、`checkpoint:<ディレクトリ>`、`actor:<ディレクトリ>`、`llm:<id>`、`random` に対応します。GPU モデルは Web と同じ BF16／FlashAttention を使い、`web-play`・`arena-evaluate` ともに `temperature` と `top-p` サンプリング（`0` で貪欲法、既定 `0.7` / `0.9`）を設定できます。同一モデルの複数席は重みを共有し、サンプリング RNG は独立します。レポートはモデル別に最終点数、純増減、順位分布、ラス回避率、順位効用、18 項目の打牌スタイル統計、シード群 Bootstrap 信頼区間を集計します。
+`arena-evaluate` でブラウザーを使わずに四 AI 対局を実行できます。プレイヤーは `weights:<ファイル>`、`checkpoint:<ディレクトリ>`、`actor:<ディレクトリ>`、`llm:<id>`、`mjai:<id>`、`random` に対応します。GPU モデルは Web と同じ BF16／FlashAttention を使い、複数卓の同時並列評価（`--num-tables`、`--max-batch-size`、`--env-workers`）に対応します。`web-play`・`arena-evaluate` ともに `temperature` と `top-p` サンプリング（`0` で貪欲法、既定 `0.7` / `0.9`）および対局後の MJAI 出力（`--export-mjai-dir` または Web `/api/table/mjai`）を設定できます。同一モデルの複数席は重みを共有し、サンプリング RNG は独立します。レポートはモデル別に最終点数、純増減、順位分布、ラス回避率、順位効用、18 項目の打牌スタイル統計、シード群 Bootstrap 信頼区間を集計します。
 
 ```bash
 .venv/bin/python -m mahjong arena-evaluate \
@@ -139,11 +140,11 @@ Web と CLI のモデルプレイヤーは席ごとに prefix KV を保持し、
   --output outputs/arena/two-hanchan.json
 ```
 
-`weights:`、`checkpoint:`、`actor:`、`llm:`、`random` を横断評価するには `python -m mahjong bench` を利用できます：
+`weights:`、`checkpoint:`、`actor:`、`llm:`、`mjai:`、`random` を横断評価するには `python -m mahjong bench` を利用できます（`outputs/bench/` のレポートは Web の**ベンチマーク**タブで視覚的に閲覧できます）：
 
 - `bench nanikiru`：用意した何切るデータセット上で厳密な合法分布 Top-1/2/3、NLL、ECE/Brier 較正、誤答エクスポートを算出。
-- `bench efficiency`：ルールエンジンによる向聴数・受け入れ枚数評価（最大受け入れ一致率、向聴後退率、受け入れ損失、聴牌逃し率）。
-- `bench offline`：互換コーパスの held-out 検証分割を用いた 6 つの戦術シナリオ評価および同一局面 6 軸打ち筋指紋。
+- `bench efficiency`：ルールエンジンによる向聴数・受け入れ枚数評価（最大受け入れ一致率、向聴後退率、受け入れ損失、聴牌逃し率）。何切る・処理済みコーパス・`--source mjai-dir` に対応。
+- `bench offline`：互換コーパスの held-out 検証分割または `--mjai-dir` 上での 6 つの戦術シナリオ評価および同一局面 6 軸打ち筋指紋。
 - `bench paired`・`bench ladder`：中断再開対応の 4 席入替 1v3 重複対戦比較（シード群 95% Bootstrap CI + 置換検定；正式な強さ主張には失敗 0 で ≥250 組が必要）および 4 人 Plackett-Luce Elo ラダー・18 項目打ち筋指標・局況適応統計。
 - `bench suite`・`bench report`：`fast` / `standard` / `release` プリセット実行と統合評価カード生成。
 
@@ -153,6 +154,19 @@ Web と CLI のモデルプレイヤーは席ごとに prefix KV を保持し、
   --baseline 500k=weights:weights/riichilm-base-500k.pt \
   --seed-groups 32 --device cuda:0 \
   --output outputs/bench/paired-1m-vs-500k
+```
+
+オフライン牌譜検討・形式変換・双方向 MJAI 連携：
+
+- `mahjong review` / Web **牌譜検討**：MJAI JSONL、MJAI JSON 配列、公開天鳳 JSON（`mahjong review-convert`）を読み込み、合法行動確率・エントロピー・重要局面を解析し、`--compare-model` で 2 モデルの TV 距離・JS ダイバージェンスを並置比較します。
+- `mahjong serve-mjai` と `--mjai-bot-config`：任意の RiichiLM checkpoint・重み・Actor を非全知な標準 stdin/stdout MJAI ボット（`mjai-can-act` / `mjai-standard`）として起動し、`web-play`、`arena-evaluate`、`mahjong bench` から外部 MJAI ボットを `mjai:<id>` として接続できます（例：`configs/mjai-bots.example.json`）。
+
+```bash
+.venv/bin/python -m mahjong review \
+  --mjai outputs/arena/match.jsonl \
+  --model weights:weights/riichilm-base-1m.pt \
+  --compare-model weights:weights/riichilm-base-500k.pt \
+  --output outputs/review/1m-vs-500k
 ```
 
 外部 LLM を追加するには、次の構造の JSON 設定を作成し、`web-play` に `--llm-config /path/to/players.json` を追加します。

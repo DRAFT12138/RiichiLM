@@ -128,7 +128,9 @@ def run_efficiency_benchmark(
     source: str = 'nanikiru',
     dataset_dir: str | Path | None = None,
     corpus_dir: str | Path | None = None,
+    mjai_dir: str | Path | None = None,
     source_prefix: str | None = None,
+    mode: str = 'hanchan',
     max_games: int | None = None,
     max_samples: int | None = None,
     sample_seed: int = 20261202,
@@ -140,7 +142,7 @@ def run_efficiency_benchmark(
     """Run objective rule-engine tile efficiency evaluation across 1 or more models."""
     if not model_specs:
         raise MahjongError('CONFIG_INVALID', '至少需要一个模型规格 (--models)')
-    if source not in ('nanikiru', 'corpus'):
+    if source not in ('nanikiru', 'corpus', 'mjai-dir'):
         raise MahjongError('CONFIG_INVALID', f'不支持的牌效数据源: {source}')
 
     resolved_device = resolve_device(device)
@@ -152,7 +154,7 @@ def run_efficiency_benchmark(
             raise MahjongError('CONFIG_INVALID', '--source nanikiru 需要提供 --dataset-dir')
         samples, source_meta = _load_nanikiru_efficiency_samples(Path(dataset_dir), max_samples=max_samples)
         use_cache_loop = False
-    else:
+    elif source == 'corpus':
         if corpus_dir is None:
             raise MahjongError('CONFIG_INVALID', '--source corpus 需要提供 --corpus')
         samples, source_meta = load_offline_samples(
@@ -161,6 +163,20 @@ def run_efficiency_benchmark(
             max_games=max_games,
             max_samples=max_samples or 2000,
             sample_seed=sample_seed,
+            compute_efficiency=True,
+            compute_safety=False,
+            only_free_discards=True,
+            cancel=cancel,
+        )
+        use_cache_loop = use_prefix_cache
+    else:
+        if mjai_dir is None:
+            raise MahjongError('CONFIG_INVALID', '--source mjai-dir 需要提供 --mjai-dir')
+        samples, source_meta = load_offline_samples(
+            mjai_dir=mjai_dir,
+            mode=mode,
+            max_games=max_games,
+            max_samples=max_samples,
             compute_efficiency=True,
             compute_safety=False,
             only_free_discards=True,

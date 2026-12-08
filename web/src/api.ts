@@ -1,7 +1,10 @@
 import type {
+  BenchRunDetail,
+  BenchRunsResponse,
   Candidate,
   Catalog,
   Mode,
+  ReviewJobStatus,
   SpectatorControl,
   Table,
 } from "./types";
@@ -91,3 +94,33 @@ export function leave(tableId: string) {
     keepalive: true,
   }).catch(() => {});
 }
+export const tableMjai = () =>
+  request<{ mjai_jsonl: string; mode: Mode; finished: boolean }>(
+    `table/mjai?page_id=${pageId}`,
+  );
+export const startReview = (payload: {
+  mjai_jsonl: string;
+  model_id: string;
+  compare_model_id?: string | null;
+  seat: string;
+  mode: Mode;
+  top_k?: number;
+}) =>
+  request<{ job_id: string; status: string }>("review/start", {
+    page_id: pageId,
+    ...payload,
+  });
+export const reviewStatus = (jobId: string) =>
+  request<ReviewJobStatus>(
+    `review/status?page_id=${pageId}&job_id=${encodeURIComponent(jobId)}`,
+  );
+export const cancelReview = (jobId: string) =>
+  request<{ job_id: string; status: string }>("review/cancel", {
+    page_id: pageId,
+    job_id: jobId,
+  });
+export const benchRuns = () => request<BenchRunsResponse>("bench/runs");
+export const benchRun = (runId: string) =>
+  request<BenchRunDetail>(
+    `bench/runs/${runId.split("/").map(encodeURIComponent).join("/")}`,
+  );

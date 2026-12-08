@@ -6,3 +6,10 @@ local_flush_seconds: 1.0
 tensorboard_enabled: true
 tensorboard_flush_seconds: 2.0
 resource_seconds: 2.0
+internal_health_level: 'off'
+internal_health_basic_every_updates: 10
+internal_health_sampled_every_updates: 100
+internal_health_max_tokens_per_site: 128
+internal_health_max_param_coords: 65536
+internal_health_near_zero_threshold: 0.0001
+internal_health_sample_seed: 20261026

@@ -245,6 +245,7 @@ class OfflineSession:
         self.header = None
         self.round_result = None
         self._waits_cache = [None] * 4
+        self._no_yaku_temp_on_last_discard = set()
 
     def _hands(self):
         from riichienv.convert import tid_to_mjai
@@ -564,6 +565,7 @@ class OfflineSession:
         self.rinshan_meld=None
         self.dora_pending=[]
         self._waits_cache=[None]*4
+        self._no_yaku_temp_on_last_discard=set()
         self.ended=False
         self.check_inventory()
 
@@ -605,6 +607,7 @@ class OfflineSession:
         self.after_call=False
         self.rinshan_actor=None
         self.rinshan_meld=None
+        self._no_yaku_temp_on_last_discard=set()
         self.check_inventory()
         return kind
 
@@ -652,6 +655,7 @@ class OfflineSession:
         if waits is not None:
             self.riichi_waits[actor]=waits
         self.env.is_rinshan_flag=False
+        self._no_yaku_temp_on_last_discard=set()
         if self.furiten is not None:
             # A no-yaku completion cannot be claimed, so missing it is already
             # proved at the discard, without observing a private PASS. It still
@@ -663,7 +667,10 @@ class OfflineSession:
                     continue
                 value=self.evaluate_win(player,tile,False)
                 if value.has_win_shape and not value.is_win:
+                    was_temp = bool(self.furiten.temp[player])
                     self.furiten.observe(player,riichi=False,ron_available=True,choice='NO_RON')
+                    if not was_temp:
+                        self._no_yaku_temp_on_last_discard.add(player)
         self.action_actor=None
         self.next_draw=(actor+1)%4
         self.last_draw=None
@@ -750,6 +757,7 @@ class OfflineSession:
     def call(self,event,event_id,meld_id,trigger_id):
         if event['type']=='daiminkan':
             self.check_kan_resources()
+        self._no_yaku_temp_on_last_discard=set()
         ref=self._call_ref(event,event_id,meld_id,trigger_id)
         actor=event['actor']
         if event['type']=='daiminkan':
@@ -812,6 +820,7 @@ class OfflineSession:
             meld_id=ref['meld_id']
         self.pending=dict(actor=actor,kind=kind,event=deepcopy(event),reserved=list(consumed),ref=ref,
                           attempt_event=event_id,window_id=window_id)
+        self._no_yaku_temp_on_last_discard=set()
         return deepcopy(self.pending)
 
     def _fix_native_source(self,actor,ref):

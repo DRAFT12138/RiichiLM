@@ -7,6 +7,7 @@ test("pure AI spectator pauses, steps, changes perspective and shows decision no
   await expect(page.locator(".start-button")).toBeEnabled();
   await page.getByRole("button", { name: "纯 AI 观战" }).click();
   await expect(page.locator(".opponent-card")).toHaveCount(4);
+  await page.locator(".sampling-details summary").click();
   await expect(page.locator("#sampling-temperature")).toHaveValue("0.7");
   await expect(page.locator("#sampling-top-p")).toHaveValue("0.9");
   await page.locator("#sampling-temperature").fill("0.55");

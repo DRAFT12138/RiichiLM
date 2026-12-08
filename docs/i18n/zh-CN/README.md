@@ -30,14 +30,15 @@
 | **共享长上下文** | 同局同视角最多八个决策共享训练主干；合资格 GPU BF16 路径接入整层编译、fused Adam、合并投影和 CPU 前瞻准备。 |
 | **单卡即可训练** | 默认 1.0148 亿参数模型支持单 GPU 训练；一组 BF16 训练实测峰值为 4.12 GiB 活跃分配／6.45 GiB 分配器保留显存，参考设备与吞吐见下文。 |
 | **保留完整训练状态** | checkpoint 保存模型、优化器、RNG、进度及数据游标；RL 支持 READY/PREPARED 轮边界恢复及中断工作的重算。 |
-| **看得见的 AI 对局** | 采用京都黑漆翠玉视觉的 React/TypeScript 牌桌，提供对局大厅与独立模型库视图，支持真人对战与四 AI 观战；每席独立混搭自备 NTP checkpoint、自定义 `.pt` 权重、外接 LLM 与随机策略，支持「全席」一键指派、`temperature`/`top-p` 推理采样调节、迷你牌桌预览、合成对局音效与设备状态展示。 |
-| **中英日三语牌桌** | 支持自动检测与手动持久切换中/英/日三语；内置宝牌光泽、最后打出与摸切区分、按来源旋转的副露牌、点击或按 `D` 切换点差、悬停 `已见 x/4`、鸣牌特写横幅及完整键盘与观战控制。 |
+| **看得见的 AI 对局** | 采用京都黑漆翠玉视觉的 React/TypeScript 牌桌，集成对局大厅（月夜牌馆立绘与四席风位盘）、模型库、**牌谱复盘**与**评测基准**四页架构；支持真人对战与四 AI 观战，每席独立混搭自备 NTP checkpoint、自定义 `.pt` 权重、外接 LLM、外部 `mjai:<id>` Bot 与随机策略，支持「全席」一键指派、`temperature`/`top-p` 推理采样调节、听牌/振听提示与合成音效。 |
+| **中英日三语全屏牌桌** | 支持自动检测与手动持久切换中/英/日三语及 `100dvh` 全屏适配；内置宝牌光泽、最后打出与摸切区分、按来源旋转的副露牌、点击或按 `D` 切换点差、悬停 `已见 x/4`、鸣牌特写横幅及完整键盘与观战控制。 |
+| **离线复盘与多维基准** | 支持解析 MJAI JSONL / JSON 数组与公开天凤 JSON（`mahjong review`、`mahjong review-convert`），进行单模型诊断或双模型精确分布对比（TV 距离 / JS 散度），运行 `mahjong bench` 四维基准，并通过 `mahjong serve-mjai` 与外部 MJAI 评测工具双向互通。 |
 
 ## 界面预览
 
 ![RiichiLM 对局大厅](../../../assets/screenshots/lobby-en.png)
 
-自由切换真人坐东或纯 AI 观战，选择单局练习、东风战或半庄战，配合迷你牌桌实时预览席位与赛制，并按单席或全席指派策略。插画角色仅影响外观，各席策略独立选择；本地界面无需账号。
+自由切换真人坐东或纯 AI 观战，选择单局练习、东风战或半庄战，在四席风位盘上按单席或全席指派策略，并可在顶栏切换模型库、牌谱复盘与评测基准工作台。插画角色仅影响外观，各席策略独立选择；本地界面无需账号。
 
 ![RiichiLM AI 观战牌桌](../../../assets/screenshots/spectator-en.png)
 
@@ -66,9 +67,9 @@
   --device cpu --output outputs/rl
 ```
 
-`training.max_updates` 始终表示**绝对总目标**，续训也一样。新建预训练默认 GPU BF16；小配置可使用 `runtime.device=cpu runtime.precision=32-true` 选择 CPU FP32。完整恢复保留原精度／设备约定，要求模型、数据、配置和状态格式兼容；更换环境后数值轨迹可能变化。
+`training.max_updates` 始终表示**绝对总目标**，续训也一样。新建预训练默认 GPU BF16；小配置可使用 `runtime.device=cpu runtime.precision=32-true` 选择 CPU FP32。完整恢复保留原精度／设备约定，要求模型、数据、配置和状态格式兼容；更换环境后数值轨迹可能变化。预训练可传 `observability.internal_health_level=basic` 或 `sampled`（默认 `off`）采集梯度范数、参数更新幅、合法 token 熵与分层激活统计。
 
-当前 RL 初始化仍需提供兼容的 NTP checkpoint **及其对应的已处理训练语料**以验证来源身份，任意独立 Actor 文件不能互换作为初始化输入。Web 模型选择器与 `arena-evaluate` 目前支持 NTP checkpoint 和自定义 `.pt`/`.pth` 权重，暂不加载 RL Actor 快照。
+当前 RL 初始化仍需提供兼容的 NTP checkpoint **及其对应的已处理训练语料**以验证来源身份，任意独立 Actor 文件不能互换作为初始化输入。CLI `arena-evaluate` 与 `mahjong bench` 已支持通过 `actor:<目录>` 加载只读 RL Actor 快照；Web 模型选择器目前仅支持 NTP checkpoint 和自定义 `.pt`/`.pth` 权重，暂不加载 RL Actor 快照。
 
 ### 参考硬件与计算吞吐
 
@@ -130,7 +131,7 @@ Web 与 CLI 模型玩家按席位保留前缀 KV，复用相同历史并重算�
 
 自定义 Qwen3 策略权重：将 `.pt`／`.pth` 直接放入 `weights/` 并刷新模型列表，或传入 `--weights-root /path/to/weights`。如需直接体验已发布的基座模型，可从 [Hugging Face](https://huggingface.co/Draft12138/RiichiLM-Base) 下载 `riichilm-base-1m.pt`（或 `riichilm-base-500k.pt`）至 `weights/`（`hf download Draft12138/RiichiLM-Base riichilm-base-1m.pt --local-dir weights`）。支持训练 `state.pt`、精简推理文件和裸 `state_dict`，不要求 run 元数据、训练数据或指纹一致；模型张量须与网络结构相容。裸权重默认当前 v2 输入、8192 token 和 RoPE theta 1000000，可通过同名 `.json` 模型配置覆盖。使用 `.venv/bin/python -m mahjong export-weights --checkpoint /path/to/state.pt --output weights/my-policy.pt` 去掉优化器及恢复状态，保留张量精度和原文件。
 
-使用 `arena-evaluate` 可在无浏览器环境运行四 AI 对局，玩家支持 `weights:<文件>`、`checkpoint:<目录>`、`actor:<目录>`、`llm:<id>` 或 `random`。GPU 模型与 Web 使用相同的 BF16／FlashAttention 路径，`web-play` 与 `arena-evaluate` 均支持配置 `temperature` 与 `top-p` 采样（`0` 为贪心，默认 `0.7` / `0.9`）；同模型多席共享权重、采样 RNG 独立。报告按模型汇总最终点数、净得失点、顺位分布、避四率、顺位效用、18 项实战风格统计与种子组级置信区间。
+使用 `arena-evaluate` 可在无浏览器环境运行四 AI 对局，玩家支持 `weights:<文件>`、`checkpoint:<目录>`、`actor:<目录>`、`llm:<id>`、`mjai:<id>` 或 `random`。GPU 模型与 Web 使用相同的 BF16／FlashAttention 路径，支持多桌并发评测（`--num-tables`、`--max-batch-size`、`--env-workers`），`web-play` 与 `arena-evaluate` 均支持配置 `temperature` 与 `top-p` 采样（`0` 为贪心，默认 `0.7` / `0.9`）及局后 MJAI 牌谱导出（`--export-mjai-dir` 或 Web `/api/table/mjai`）；同模型多席共享权重、采样 RNG 独立。报告按模型汇总最终点数、净得失点、顺位分布、避四率、顺位效用、18 项实战风格统计与种子组级置信区间。
 
 ```bash
 .venv/bin/python -m mahjong arena-evaluate \
@@ -139,11 +140,11 @@ Web 与 CLI 模型玩家按席位保留前缀 KV，复用相同历史并重算�
   --output outputs/arena/two-hanchan.json
 ```
 
-如需对 `weights:`、`checkpoint:`、`actor:`、`llm:` 与 `random` 做多维度对比评估，可使用 `python -m mahjong bench`：
+如需对 `weights:`、`checkpoint:`、`actor:`、`llm:`、`mjai:` 与 `random` 做多维度对比评估，可使用 `python -m mahjong bench`（输出到 `outputs/bench/` 的报告可在 Web「评测基准」页直观浏览）：
 
 - `bench nanikiru`：在自备 Nanikiru 题集上计算精确合法分布 Top-1/2/3、NLL、ECE/Brier 校准、分层准确率与错题导出。
-- `bench efficiency`：基于规则引擎实时计算向听与有效进张（最大进张一致率、向听倒退率、进张损失与漏听率）。
-- `bench offline`：在自备兼容语料的 held-out validation 划分上评测六大战术子场景与受控同局面六维风格指纹。
+- `bench efficiency`：基于规则引擎实时计算向听与有效进张（最大进张一致率、向听倒退率、进张损失与漏听率），支持 Nanikiru、处理语料与 `--source mjai-dir`。
+- `bench offline`：在自备兼容语料的 held-out validation 划分或 `--mjai-dir` 牌谱目录上评测六大战术子场景与受控同局面六维风格指纹。
 - `bench paired` 与 `bench ladder`：支持 `--resume` 断点续跑的 1v3 四席换座复式配对（种子组级 95% Bootstrap CI + 置换检验；正式棋力声明需 ≥250 组零失败）及 4 人原生 Plackett-Luce Elo 天梯、18 项实战风格雷达与场况自适应统计。
 - `bench suite` 与 `bench report`：提供 `fast` / `standard` / `release` 预设流水线并聚合生成统一模型评估卡。
 
@@ -153,6 +154,19 @@ Web 与 CLI 模型玩家按席位保留前缀 KV，复用相同历史并重算�
   --baseline 500k=weights:weights/riichilm-base-500k.pt \
   --seed-groups 32 --device cuda:0 \
   --output outputs/bench/paired-1m-vs-500k
+```
+
+离线牌谱复盘、格式转换与双向 MJAI 互操作：
+
+- `mahjong review` / Web「牌谱复盘」：支持 MJAI JSONL、MJAI JSON 数组及公开天凤 JSON（`mahjong review-convert`），精确计算合法动作概率、熵与关键局面，并支持 `--compare-model` 双模型并排分布对比（TV 距离与 JS 散度）。
+- `mahjong serve-mjai` 与 `--mjai-bot-config`：将任意 RiichiLM checkpoint/权重/Actor 作为标准非全知 stdin/stdout MJAI Bot 运行（支持 `mjai-can-act` 与 `mjai-standard`），或在 `web-play`、`arena-evaluate` 与 `mahjong bench` 中通过 `mjai:<id>` 接入外部 MJAI Bot（配置示例见 `configs/mjai-bots.example.json`）。
+
+```bash
+.venv/bin/python -m mahjong review \
+  --mjai outputs/arena/match.jsonl \
+  --model weights:weights/riichilm-base-1m.pt \
+  --compare-model weights:weights/riichilm-base-500k.pt \
+  --output outputs/review/1m-vs-500k
 ```
 
 外接 LLM：自行创建以下结构的 JSON 配置，在 `web-play` 后追加 `--llm-config /path/to/players.json`：

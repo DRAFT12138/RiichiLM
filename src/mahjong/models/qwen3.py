@@ -346,6 +346,9 @@ class Qwen3PolicyAdapter(nn.Module):
         supervised = labels[:, 1:] != -100
         targets = labels[:, 1:][supervised]
         logits = output.logits[:, :-1][supervised].float()
+        if getattr(self, '_collect_distribution_health', False):
+            from mahjong.observability.internal_health import compute_logits_health
+            self._last_distribution_health = compute_logits_health(logits.detach(), legal_mask)
         logits = logits.masked_fill(~legal_mask, -torch.inf)
         # cross_entropy consumes logits and combines log_softmax + NLL stably.
         loss = torch.nn.functional.cross_entropy(logits, targets)

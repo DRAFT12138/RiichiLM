@@ -159,17 +159,93 @@ class Trainer:
         self.progress.samples_read += lease.batch.sample_count
         self._safe = False
         self.runtime.zero_grad()
-        result = self.runtime.compute(lease.batch, phase="train")
+        obs_cfg = self.config.get('observability', {})
+        health_level = obs_cfg.get('internal_health_level', 'off')
+        candidate_step = self.progress.global_step + 1
+        basic_every = max(1, int(obs_cfg.get('internal_health_basic_every_updates', 10)))
+        sampled_every = max(1, int(obs_cfg.get('internal_health_sampled_every_updates', 100)))
+        sample_basic = health_level in ('basic', 'sampled') and (
+            candidate_step == 1 or candidate_step % basic_every == 0
+        )
+        sample_full = health_level == 'sampled' and (
+            candidate_step == 1 or candidate_step % sampled_every == 0
+        )
+        health_mod = None
+        if sample_basic or sample_full:
+            try:
+                from mahjong.observability import internal_health as health_mod
+            except ModuleNotFoundError as exc:
+                raise c.MahjongError(
+                    'CONFIG_INVALID',
+                    'observability.internal_health_level requires private internal_health module',
+                    'training',
+                ) from exc
+
+        raw_model = getattr(self.runtime, 'raw_model', None)
+        activation_summary = None
+        distribution_summary = None
+        if health_mod is not None and raw_model is not None:
+            raw_model._last_distribution_health = None
+            raw_model._collect_distribution_health = bool(sample_basic)
+            try:
+                if sample_full:
+                    probe = health_mod.PretrainingActivationProbe(
+                        raw_model,
+                        max_tokens=int(obs_cfg.get('internal_health_max_tokens_per_site', 128)),
+                        seed=int(obs_cfg.get('internal_health_sample_seed', 20261026)),
+                        near_zero_threshold=float(obs_cfg.get('internal_health_near_zero_threshold', 1e-4)),
+                    )
+                    with probe:
+                        result = self.runtime.compute(lease.batch, phase="train")
+                    activation_summary = probe.summary()
+                else:
+                    result = self.runtime.compute(lease.batch, phase="train")
+                distribution_summary = getattr(raw_model, '_last_distribution_health', None)
+            finally:
+                raw_model._collect_distribution_health = False
+                raw_model._last_distribution_health = None
+        else:
+            result = self.runtime.compute(lease.batch, phase="train")
         c.validate_step_result(result, phase="train")
         self.progress.samples_processed += lease.batch.sample_count
         rates = self._last_rates
         duration = None
+        grad_summary = None
+        update_summary = None
         if result.skip_reason is None:
             rates = self.runtime.learning_rates()
             from mahjong.training.update import execute_update
             lookahead = getattr(self, '_cpu_lookahead', None)
-            result = execute_update(self.runtime, result,
-                after_backward=self._prepare_next_cpu_batch if lookahead is not None else None)
+            coord_snapshot = None
+
+            def _after_grad_check():
+                nonlocal grad_summary, coord_snapshot
+                if health_mod is not None and raw_model is not None:
+                    grad_summary = health_mod.compute_grad_stats(raw_model.parameters())
+                    if sample_full:
+                        coord_snapshot = health_mod.snapshot_parameter_coords(
+                            raw_model.parameters(),
+                            max_coords=int(obs_cfg.get('internal_health_max_param_coords', 65536)),
+                            seed=int(obs_cfg.get('internal_health_sample_seed', 20261026)),
+                        )
+
+            def _after_step():
+                nonlocal update_summary, coord_snapshot
+                if health_mod is not None and raw_model is not None and coord_snapshot is not None:
+                    try:
+                        update_summary = health_mod.compute_param_update_stats(
+                            coord_snapshot, raw_model.parameters(),
+                        )
+                    finally:
+                        coord_snapshot = None
+
+            result = execute_update(
+                self.runtime,
+                result,
+                after_backward=self._prepare_next_cpu_batch if lookahead is not None else None,
+                after_grad_check=_after_grad_check if (sample_basic or sample_full) else None,
+                after_step=_after_step if sample_full else None,
+            )
             duration = time.monotonic() - started
             self.progress.global_step += 1
             self.progress.samples_updated += lease.batch.sample_count
@@ -182,6 +258,23 @@ class Trainer:
         self.runtime.zero_grad()
         self._safe = True
         self.observer.record_step(result, self.progress, c.Timing(duration), rates)
+        if health_mod is not None and result.skip_reason is None:
+            layout = (
+                lease.batch.payload.get('layout')
+                if isinstance(lease.batch.payload, dict) and 'layout' in lease.batch.payload
+                else 'independent'
+            )
+            health_record = health_mod.sanitize_json_health({
+                'schema': health_mod.HEALTH_SCHEMA,
+                'level': health_level,
+                'step': self.progress.global_step,
+                'layout': layout,
+                'grad': grad_summary,
+                'distribution': distribution_summary,
+                'update': update_summary,
+                'activations': activation_summary,
+            })
+            self.observer.event('internal_health', health_record, self.progress)
         self.observer.publish_resources(self.runtime.resource_snapshot())
         if result.skip_reason is not None:
             self.observer.event("update_skipped", {"reason": result.skip_reason}, self.progress)

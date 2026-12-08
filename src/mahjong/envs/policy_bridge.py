@@ -234,8 +234,19 @@ class RiichiDecisionBridge:
                 history.append(deepcopy(raw))
         self._mjai_in_round = in_round
 
+    def viewer_mjai_events(self, viewer, since=0):
+        """Return strictly masked MJAI events for one seat from cursor `since`."""
+        self._check()
+        if type(viewer) is not int or not 0 <= viewer < 4:
+            fail('CONTRACT_MISMATCH', 'viewer must be seat 0..3')
+        history = getattr(self, '_mjai_history', ())
+        if type(since) is not int or not 0 <= since <= len(history):
+            fail('CONTRACT_MISMATCH', 'invalid mjai event cursor')
+        masked = [self._mask_fact(deepcopy(event), viewer) for event in history[since:]]
+        return masked, len(history)
+
     def export_mjai_log(self):
-        """Return a deep copy of the canonical MJAI event stream for post-game statistics."""
+        """Return a deep copy of the canonical MJAI event stream for post-game export/review."""
         self._check()
         history = deepcopy(getattr(self, '_mjai_history', []))
         if self._status == 'round_ended' and history and history[-1].get('type') not in ('end_kyoku', 'end_game'):
@@ -605,13 +616,13 @@ class RiichiDecisionBridge:
         from mahjong.tokenizer.policy_context import CONTEXT_SCHEMA, LEGACY_SCHEMA
         kinds, bindings, schemas = [], [], []
         for kind, model in controllers:
-            if kind not in ('human', 'random', 'model', 'llm') or ((kind == 'model') != (model is not None)):
+            if kind not in ('human', 'random', 'model', 'llm', 'mjai_bot') or ((kind == 'model') != (model is not None)):
                 fail('CONTRACT_MISMATCH', 'invalid controller binding')
             if model is not None and model.source and 'actor_ref' in model.source:
                 fail('CONTRACT_MISMATCH', 'Web controllers require NTP checkpoints')
             kinds.append(kind)
             bindings.append((None if model is None else model.binding_digest, None))
-            schemas.append(CONTEXT_SCHEMA if kind == 'llm' else LEGACY_SCHEMA if model is None else model.input_schema)
+            schemas.append(CONTEXT_SCHEMA if kind in ('llm', 'mjai_bot') else LEGACY_SCHEMA if model is None else model.input_schema)
         self._controller_types = tuple(kinds)
         self._controller_schemas = tuple(schemas)
         self._seat_bindings = tuple(bindings)
@@ -621,7 +632,7 @@ class RiichiDecisionBridge:
         view = self._views.get(key.viewer)
         if view is None or view.key != key:
             fail('STALE_DECISION', 'non-model choice is stale')
-        if self._controller_types is None or self._controller_types[key.viewer] not in ('human', 'random', 'llm'):
+        if self._controller_types is None or self._controller_types[key.viewer] not in ('human', 'random', 'llm', 'mjai_bot'):
             fail('CONTRACT_MISMATCH', 'model seats require a generated decision')
         move = next((m for m in view.legal_moves if m.execution_ref == execution_ref), None)
         if move is None:
@@ -648,17 +659,20 @@ class RiichiDecisionBridge:
         header = self._session.header
         rivers = [[] for _ in range(4)]
         riichi_discard = set()
+        river_seq = 0
         for event in self._native.mjai_log:
             kind = event['type']
             if kind == 'start_kyoku':
                 rivers = [[] for _ in range(4)]
                 riichi_discard.clear()
+                river_seq = 0
             elif kind == 'reach':
                 riichi_discard.add(event['actor'])
             elif kind == 'dahai':
                 actor = event['actor']
                 rivers[actor].append(dict(tile=event['pai'], tsumogiri=event['tsumogiri'],
-                    riichi=actor in riichi_discard, called=False))
+                    riichi=actor in riichi_discard, called=False, seq=river_seq))
+                river_seq += 1
                 riichi_discard.discard(actor)
             elif kind in ('chi', 'pon', 'daiminkan') and rivers[event['target']]:
                 rivers[event['target']][-1]['called'] = True

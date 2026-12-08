@@ -10,6 +10,8 @@ from fastapi.staticfiles import StaticFiles
 
 from mahjong.contracts import MahjongError
 from mahjong.inference.sampling import DEFAULT_INFERENCE_TEMPERATURE, DEFAULT_INFERENCE_TOP_P
+from .bench_service import BenchCatalog
+from .review_service import ReviewManager
 from .session import Session
 
 
@@ -20,9 +22,11 @@ def create_app(
     *,
     models_root="outputs",
     weights_root="weights",
+    bench_root="outputs/bench",
     device="cpu",
     port=8765,
     dev_origin=None,
+    mjai_bot_config=None,
     temperature=DEFAULT_INFERENCE_TEMPERATURE,
     top_p=DEFAULT_INFERENCE_TOP_P,
     **timeouts,
@@ -31,10 +35,14 @@ def create_app(
         models_root,
         weights_root=weights_root,
         device=device,
+        mjai_bot_config=mjai_bot_config,
         temperature=temperature,
         top_p=top_p,
         **timeouts,
     )
+    review_manager = ReviewManager(session)
+    bench_catalog = BenchCatalog(bench_root)
+    session.on_page_reset = review_manager.stop
     token = secrets.token_urlsafe(32)
     allowed = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
     if dev_origin is not None:
@@ -57,10 +65,13 @@ def create_app(
         try:
             yield
         finally:
+            review_manager.stop()
             session.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.session = session
+    app.state.review_manager = review_manager
+    app.state.bench_catalog = bench_catalog
 
     @app.middleware("http")
     async def guard(request, call_next):
@@ -99,6 +110,7 @@ def create_app(
             return dict(
                 session.catalog.snapshot(),
                 llms=[c.public() for c in session.llm_configs.values()],
+                mjai_bots=[c.public() for c in session.mjai_bot_configs.values()],
             )
 
     @app.post("/api/catalog/refresh")
@@ -107,6 +119,7 @@ def create_app(
             return dict(
                 session.catalog.refresh(),
                 llms=[c.public() for c in session.llm_configs.values()],
+                mjai_bots=[c.public() for c in session.mjai_bot_configs.values()],
             )
 
     @app.post("/api/page")
@@ -161,6 +174,38 @@ def create_app(
                               body.get("request_id"), "control",
                               control=body.get("control"), value=body.get("value"))
 
+    @app.get("/api/table/mjai")
+    def table_mjai(page_id: str):
+        return session.export_mjai(page_id)
+
+    @app.post("/api/review/start")
+    def review_start(body: dict):
+        return review_manager.start(
+            page_id=body.get("page_id"),
+            mjai_jsonl=body.get("mjai_jsonl"),
+            model_id=body.get("model_id"),
+            compare_model_id=body.get("compare_model_id"),
+            seat=body.get("seat", "all"),
+            mode=body.get("mode", "hanchan"),
+            top_k=body.get("top_k", 5),
+        )
+
+    @app.get("/api/review/status")
+    def review_status(page_id: str, job_id: str):
+        return review_manager.status(page_id=page_id, job_id=job_id)
+
+    @app.post("/api/review/cancel")
+    def review_cancel(body: dict):
+        return review_manager.cancel(page_id=body.get("page_id"), job_id=body.get("job_id"))
+
+    @app.get("/api/bench/runs")
+    def bench_runs():
+        return bench_catalog.list_runs()
+
+    @app.get("/api/bench/runs/{run_id:path}")
+    def bench_run_detail(run_id: str):
+        return bench_catalog.get_run(run_id)
+
     @app.get("/")
     def index():
         if not (STATIC / "index.html").is_file():
@@ -185,6 +230,7 @@ def serve(options):
     app = create_app(
         models_root=options.models_root,
         weights_root=options.weights_root,
+        bench_root=getattr(options, "bench_root", "outputs/bench"),
         device=options.device,
         gpu_memory_gib=options.gpu_memory_gib,
         port=options.port,
@@ -193,6 +239,7 @@ def serve(options):
         load_timeout=options.load_timeout,
         decision_timeout=options.decision_timeout,
         llm_config=options.llm_config,
+        mjai_bot_config=getattr(options, "mjai_bot_config", None),
         temperature=getattr(options, "temperature", DEFAULT_INFERENCE_TEMPERATURE),
         top_p=getattr(options, "top_p", DEFAULT_INFERENCE_TOP_P),
     )

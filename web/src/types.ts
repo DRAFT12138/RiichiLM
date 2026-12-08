@@ -63,6 +63,169 @@ export interface Catalog {
   runs: Run[];
   errors: string[];
   llms?: { id: string; name: string; model: string }[];
+  mjai_bots?: { id: string; name: string; protocol: string }[];
+}
+export interface ReviewActionCandidate {
+  rank: number;
+  action: { kind: string; args: (string | number)[] };
+  label: string;
+  prob: number;
+  logprob: number;
+  is_actual: boolean;
+}
+export interface ReviewComparisonDetail {
+  tv_distance: number;
+  js_divergence: number;
+  top1_agree: boolean;
+  top1_a_label: string;
+  top1_b_label: string;
+  entropy_b: number;
+  normalized_entropy_b: number;
+  actual_b: ReviewDecision["actual"];
+  top_k_b: ReviewActionCandidate[];
+}
+export interface ReviewComparisonSummary {
+  decisions_compared: number;
+  top1_agreement_ab: number | null;
+  top1_disagreement_count: number;
+  mean_tv_distance: number | null;
+  max_tv_distance: number | null;
+  mean_js_divergence: number | null;
+  model_a: ReviewReport["overall_summary"];
+  model_b: ReviewReport["overall_summary"];
+  top_divergences: {
+    decision_index: number;
+    round_label: string;
+    step_in_round: number;
+    viewer: number;
+    tv_distance: number;
+    js_divergence: number;
+    top1_agree: boolean;
+    top1_a_label: string;
+    top1_b_label: string;
+    actual_label: string;
+  }[];
+}
+export interface ReviewDecision {
+  decision_index: number;
+  round_id: number;
+  round_label: string;
+  step_in_round: number;
+  viewer: number;
+  slot: number;
+  num_legal: number;
+  entropy: number;
+  normalized_entropy: number;
+  is_key_decision: boolean;
+  key_reasons: string[];
+  actual: {
+    action: { kind: string; args: (string | number)[] };
+    label: string;
+    mjai_type: string;
+    rank: number;
+    prob: number;
+    logprob: number;
+    best_prob: number;
+    prob_ratio: number;
+    nll: number;
+    nll_gap: number;
+    severity: "match" | "minor" | "notable" | "mistake";
+  };
+  top_k: ReviewActionCandidate[];
+  comparison?: ReviewComparisonDetail;
+  table_snapshot: {
+    round_wind: string;
+    round_number: number;
+    honba: number;
+    kyotaku: number;
+    live_remaining: number;
+    dora_indicators: string[];
+    players: Player[];
+    viewer: number;
+    response_window: boolean;
+    response_trigger: {
+      source: number;
+      tile: string;
+      kind: "discard" | "kan";
+    } | null;
+  };
+}
+export interface ReviewSeatSummary {
+  seat: number;
+  decisions_analyzed: number;
+  top1_agreement: number | null;
+  top3_agreement: number | null;
+  mean_nll: number | null;
+  mean_entropy: number | null;
+  key_decision_count: number;
+  mistake_count: number;
+  notable_count: number;
+  final_score: number;
+  final_rank: number;
+  wins: number;
+  deal_ins: number;
+  riichi_rounds: number;
+  meld_rounds: number;
+}
+export interface ReviewReport {
+  schema: string;
+  mode: Mode;
+  seats: number[];
+  total_rounds: number;
+  final_scores: number[];
+  final_ranks: number[];
+  overall_summary: {
+    decisions_analyzed: number;
+    top1_agreement: number | null;
+    top3_agreement: number | null;
+    mean_nll: number | null;
+    mean_entropy: number | null;
+    key_decision_count: number;
+    mistake_count: number;
+    notable_count: number;
+  };
+  seat_summaries: Record<string, ReviewSeatSummary>;
+  decisions: ReviewDecision[];
+  comparison_enabled?: boolean;
+  comparison_models?: {
+    a: { label: string };
+    b: { label: string };
+  };
+  comparison_summary?: ReviewComparisonSummary;
+}
+export type BenchKind = "card" | "nanikiru" | "efficiency" | "offline" | "paired" | "ladder";
+export interface BenchRunSummary {
+  run_id: string;
+  kind: BenchKind;
+  schema: string;
+  title: string;
+  mtime: number;
+  models: string[];
+  strength_claim: boolean | null;
+  highlights: Record<string, unknown>;
+  has_markdown: boolean;
+}
+export interface BenchRunsResponse {
+  bench_root: string;
+  exists: boolean;
+  runs: BenchRunSummary[];
+  errors: string[];
+}
+export interface BenchRunDetail {
+  run_id: string;
+  kind: BenchKind;
+  schema: string;
+  mtime: number;
+  report: Record<string, unknown>;
+  markdown: string | null;
+}
+export interface ReviewJobStatus {
+  job_id: string;
+  status: "running" | "done" | "failed" | "cancelled";
+  progress_done: number;
+  progress_total: number;
+  error: string | null;
+  report: ReviewReport | null;
 }
 export interface Candidate {
   id: string;
@@ -91,6 +254,7 @@ export interface Player {
     tsumogiri: boolean;
     riichi: boolean;
     called: boolean;
+    seq?: number;
   }[];
 }
 export interface Winner {

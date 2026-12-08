@@ -151,6 +151,9 @@ class Qwen3SharedPolicyAdapter(Qwen3PolicyAdapter):
                 from .shared_kernels import SharedTrainingKernels
                 self._training_kernels = SharedTrainingKernels(backbone.embed_tokens.weight.device)
             kernels = self._training_kernels
+        probe = getattr(self, '_activation_probe', None)
+        if probe is not None:
+            fused = False
         P = payload['trunk_length']
         hidden = backbone.embed_tokens(payload['input_ids'])
         positions = payload['position_ids']
@@ -164,7 +167,7 @@ class Qwen3SharedPolicyAdapter(Qwen3PolicyAdapter):
         allowed = ((key_positions[None,:] < cuts[owners,None]) |
             ((key_positions[None,:] >= starts[owners,None]) &
              (key_positions[None,:] <= query_positions[:,None])))
-        for layer in backbone.layers:
+        for layer_idx, layer in enumerate(backbone.layers):
             if kernels and kernels.supports_layer(layer):
                 hidden = kernels.layer(layer, hidden, cos, sin, P, allowed)
                 continue
@@ -186,12 +189,19 @@ class Qwen3SharedPolicyAdapter(Qwen3PolicyAdapter):
                 attn_mask=allowed[None,None], is_causal=False, dropout_p=0.0, scale=attention.scaling)
             combined = torch.cat((common,branches),dim=2).transpose(1,2).contiguous()
             combined = combined.reshape(*hidden.shape[:-1],-1)
-            hidden = residual + attention.o_proj(combined)
+            attn_delta = attention.o_proj(combined)
+            hidden = residual + attn_delta
             normalized = (kernels.norm(layer.post_attention_layernorm, hidden) if kernels
                           else layer.post_attention_layernorm(hidden))
-            hidden = hidden + (kernels.mlp(layer.mlp, normalized) if kernels else layer.mlp(normalized))
-        return (kernels.norm(backbone.norm, hidden) if kernels and not kernels.layer_enabled
-                else backbone.norm(hidden))
+            mlp_delta = kernels.mlp(layer.mlp, normalized) if kernels else layer.mlp(normalized)
+            if probe is not None:
+                probe.record_shared_layer(layer_idx, residual, attn_delta, hidden, mlp_delta)
+            hidden = hidden + mlp_delta
+        final_out = (kernels.norm(backbone.norm, hidden) if kernels and not kernels.layer_enabled
+                     else backbone.norm(hidden))
+        if probe is not None:
+            probe.record_site('final_norm', final_out, offset=999)
+        return final_out
 
     def forward(self, batch, *, phase):
         from .nanikiru import evaluate_nanikiru, is_nanikiru
@@ -228,6 +238,9 @@ class Qwen3SharedPolicyAdapter(Qwen3PolicyAdapter):
                  torch.is_autocast_enabled('cuda') and torch.get_autocast_dtype('cuda') == torch.bfloat16)
         hidden = self._hidden(p, fused=fused)
         logits = self.causal_lm.lm_head(hidden[0,p['query_nodes']]).float()
+        if getattr(self, '_collect_distribution_health', False):
+            from mahjong.observability.internal_health import compute_logits_health
+            self._last_distribution_health = compute_logits_health(logits.detach(), p['legal_mask'])
         logits = logits.masked_fill(~p['legal_mask'], -torch.inf)
         loss = F.cross_entropy(logits,p['target_ids'])
         correct = (logits.argmax(-1)==p['target_ids']).sum()

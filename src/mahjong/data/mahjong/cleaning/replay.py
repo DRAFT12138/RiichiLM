@@ -15,6 +15,7 @@ GIMITE_RESULT = 'gimite-mjai/result-1'
 # facts in the same native transition are retained in order and replayed after
 # the response outcome is known.
 RESPONSE_RESOLVERS = frozenset(('hora', 'ryukyoku', 'chi', 'pon', 'daiminkan', 'tsumo'))
+_DEFERRABLE_PUBLIC = frozenset(('reach_accepted', 'dora'))
 
 
 class RoundBuilder:
@@ -206,7 +207,7 @@ class RoundBuilder:
         lines=[source_event.raw_line]
         if kind!='end_kyoku':self.session.check_play_phase()
         if allow_defer and (
-                (self.pending_window is not None and kind not in RESPONSE_RESOLVERS)
+                (kind in _DEFERRABLE_PUBLIC and self.pending_window is not None and self.session.pending is None)
                 or (kind == 'dora' and self.pending_window is None
                     and self.session.action_actor is not None
                     and self.session.before_discard_dora_pending())):
@@ -321,6 +322,8 @@ class RoundBuilder:
                 require('pai' not in e or e['pai']==winning_tile,'INVALID_REFERENCE','recorded win tile')
                 require(rich or not any(k in e for k in ('yakus','fan','hora_tehais','pao')),
                         'UNSUPPORTED_RESULT_DETAILS','source result schema not admitted')
+                if not is_tsumo and e['actor'] in getattr(self.session, '_no_yaku_temp_on_last_discard', ()) and self.session.win_rules is not None:
+                    self.session.check_recorded_win(e['actor'],winning_tile,is_tsumo,chankan=robbed is not None)
                 if not is_tsumo and (rich or self.session.furiten is not None):
                     self.session.check_ron_furiten(e['actor'])
                 if not is_tsumo and robbed is not None:

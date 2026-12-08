@@ -88,6 +88,13 @@ class ObservabilityConfig:
     tensorboard_enabled: bool = True
     tensorboard_flush_seconds: float = 2.0
     resource_seconds: float = 2.0
+    internal_health_level: str = 'off'
+    internal_health_basic_every_updates: int = 10
+    internal_health_sampled_every_updates: int = 100
+    internal_health_max_tokens_per_site: int = 128
+    internal_health_max_param_coords: int = 65536
+    internal_health_near_zero_threshold: float = 1e-4
+    internal_health_sample_seed: int = 20261026
 @dataclass
 class OutputConfig:
     root: str = 'outputs'
@@ -124,6 +131,15 @@ from mahjong.contracts import ConfigChange, MahjongError, ResolvedConfig
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG_ROOT = ROOT / 'configs'
 DEFAULTS = asdict(AppConfig())
+OPTIONAL_HEALTH_FIELDS = frozenset({
+    'observability.internal_health_level',
+    'observability.internal_health_basic_every_updates',
+    'observability.internal_health_sampled_every_updates',
+    'observability.internal_health_max_tokens_per_site',
+    'observability.internal_health_max_param_coords',
+    'observability.internal_health_near_zero_threshold',
+    'observability.internal_health_sample_seed',
+})
 RESUME_ALLOWED = frozenset({
     'training.max_updates', 'observability.log_level',
     'checkpoint.every_updates', 'checkpoint.every_seconds',
@@ -131,6 +147,7 @@ RESUME_ALLOWED = frozenset({
     'observability.heartbeat_seconds', 'observability.local_flush_seconds',
     'observability.resource_seconds', 'observability.tensorboard_enabled',
     'observability.tensorboard_flush_seconds',
+    *OPTIONAL_HEALTH_FIELDS,
 })
 EVALUATE_ALLOWED = (RESUME_ALLOWED - {'training.max_updates', 'checkpoint.every_updates', 'checkpoint.every_seconds',
                                     'validation.every_updates'}) | {
@@ -231,13 +248,13 @@ def validate(config: ResolvedConfig) -> ResolvedConfig:
     values = flatten(config)
     # Older checkpoints predate this optional evaluation input. Keep their
     # saved tree and integrity hash intact; assembly supplies the old default.
-    missing = LEAVES.keys() - values.keys() - {'evaluation.nanikiru_dir'}
+    missing = LEAVES.keys() - values.keys() - {'evaluation.nanikiru_dir', *OPTIONAL_HEALTH_FIELDS}
     if missing:
         _invalid(sorted(missing)[0], 'required field missing')
     result = deepcopy(config)
     for path, value in values.items():
         _set(result, path, _normalize(path, value))
-    values = flatten(result)
+    values = {**{path: LEAVES[path] for path in OPTIONAL_HEALTH_FIELDS}, **flatten(result)}
     choices = {
         'runtime.device': {'cpu', 'cuda:0'}, 'runtime.precision': {'32-true', 'bf16-mixed'},
         'data.name': {'synthetic','majsoul_policy'},
@@ -246,6 +263,7 @@ def validate(config: ResolvedConfig) -> ResolvedConfig:
         'model.input_schema': {'synthetic-regression/v1','token-causallm/v1','majang-policy-ntp/v1','majang-policy-ntp/v2'},
         'model.target_rule': {'linear-teacher/v1'}, 'optimizer.name': {'adam'},
         'observability.log_level': {'DEBUG', 'INFO', 'WARNING', 'ERROR'},
+        'observability.internal_health_level': {'off', 'basic', 'sampled'},
     }
     for path, options in choices.items():
         if values[path] not in options:
@@ -258,10 +276,18 @@ def validate(config: ResolvedConfig) -> ResolvedConfig:
         'observability.metrics_every_updates', 'observability.heartbeat_seconds',
         'observability.local_flush_seconds', 'observability.tensorboard_flush_seconds',
         'observability.resource_seconds',
+        'observability.internal_health_basic_every_updates',
+        'observability.internal_health_sampled_every_updates',
+        'observability.internal_health_max_tokens_per_site',
+        'observability.internal_health_max_param_coords',
     }
     for path in positive:
         if values[path] <= 0:
             _invalid(path, 'must be positive')
+    if values['observability.internal_health_near_zero_threshold'] < 0:
+        _invalid('observability.internal_health_near_zero_threshold', 'must be nonnegative')
+    if not 0 <= values['observability.internal_health_sample_seed'] < 2**63:
+        _invalid('observability.internal_health_sample_seed', 'must be in [0, 2**63)')
     if not 0 < values['data.validation_fraction'] < 1:
         _invalid('data.validation_fraction', 'must be between 0 and 1')
     if not 0 <= values['data.split_seed'] < 2**63:
@@ -417,8 +443,9 @@ def merge_resume(saved: ResolvedConfig, overrides: list[str]):
     old_values = flatten(saved)
     for path, value in assignments.items():
         _set(result, path, value)
-        if old_values[path] != value:
-            changes.append(ConfigChange(path, old_values[path], value, 'explicit allowed override'))
+        previous = old_values.get(path, LEAVES.get(path))
+        if previous != value:
+            changes.append(ConfigChange(path, previous, value, 'explicit allowed override'))
     result = validate(result)
     if result['training']['max_updates'] < saved['training']['max_updates']:
         _invalid('training.max_updates', 'cannot reduce the saved total target')

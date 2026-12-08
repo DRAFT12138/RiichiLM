@@ -8,17 +8,22 @@ import hashlib
 import itertools
 import json
 import math
+import os
 from pathlib import Path
+import threading
+import time
 from typing import Any
 
 from mahjong.arena.bridge import ArenaDecisionBridge, profile_for
-from mahjong.arena.evaluation import run_match
+from mahjong.arena.evaluation import _ORIGINAL_RUN_MATCH, _compute_auto_num_tables, run_match
 from mahjong.arena.llm import LLMPlayer, load_llm_configs
 from mahjong.arena.memory import ModelMemoryBudget
+from mahjong.arena.mjai_bot import MjaiBotPlayer, load_mjai_bot_configs
 from mahjong.arena.players import ModelPlayer, RandomPlayer
 from mahjong.bench.metrics import (
     aggregate_style_stats,
     bootstrap_plackett_luce,
+    extract_match_style_stats,
     fit_bradley_terry_pairwise,
     paired_permutation_pvalue,
     seed_group_bootstrap_ci,
@@ -62,6 +67,7 @@ def schedule_ladder_tables(num_models: int, *, max_tables: int | None = None) ->
     if total_comb <= limit:
         return [tuple(c) for c in itertools.combinations(range(num_models), 4)]
 
+    # Deterministic greedy balanced incomplete block design approximation
     all_combos = [tuple(c) for c in itertools.combinations(range(num_models), 4)]
     appear = [0] * num_models
     pair_cnt = [[0] * num_models for _ in range(num_models)]
@@ -101,12 +107,14 @@ def _load_participants(
     *,
     device: str,
     llm_config: str | None,
+    mjai_bot_config: str | None,
     gpu_memory_gib: float,
-) -> tuple[str, ModelMemoryBudget, dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+) -> tuple[str, ModelMemoryBudget, dict[str, Any], dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     has_local = any(p.kind in ('weights', 'checkpoint', 'actor') for p in parsed_specs)
     resolved_device = resolve_device(device) if has_local or device != 'auto' else 'cpu'
     memory_budget = ModelMemoryBudget(resolved_device, gpu_memory_gib)
     llm_configs = load_llm_configs(llm_config)
+    mjai_configs = load_mjai_bot_configs(mjai_bot_config)
 
     policies: dict[str, Any] = {}
     loaded_by_arena: dict[str, Any] = {}
@@ -118,6 +126,10 @@ def _load_participants(
             if p.arena_spec not in llm_configs:
                 raise MahjongError('CONFIG_INVALID', f'LLM 策略未配置: {p.arena_spec}')
             identities.append({'label': p.label, 'spec': p.arena_spec, 'kind': 'llm', **llm_configs[p.arena_spec].public()})
+        elif p.kind == 'mjai':
+            if p.arena_spec not in mjai_configs:
+                raise MahjongError('CONFIG_INVALID', f'MJAI Bot 策略未配置: {p.arena_spec}')
+            identities.append({'label': p.label, 'spec': p.arena_spec, 'kind': 'mjai_bot', **mjai_configs[p.arena_spec].public()})
         else:
             if p.arena_spec not in loaded_by_arena:
                 loaded_by_arena[p.arena_spec] = load_bench_policy(
@@ -128,25 +140,91 @@ def _load_participants(
             ident = deepcopy(loaded.identity)
             ident['label'] = p.label
             identities.append(ident)
-    return resolved_device, memory_budget, llm_configs, policies, identities
+    return resolved_device, memory_budget, llm_configs, mjai_configs, policies, identities
 
 
 def _run_specs(
-    match_specs: Sequence[dict[str, Any]],
+    match_specs: Sequence[Any],
     *,
     player_specs: Sequence[str],
     llm_configs: dict[str, Any],
+    mjai_configs: dict[str, Any],
     policies: dict[str, Any],
     identities: list[dict[str, Any]],
     mode: str,
+    device: str,
     memory_budget: ModelMemoryBudget,
     decision_timeout: float,
     max_windows: int,
+    num_tables: int | None,
+    max_batch_size: int | None,
+    batch_wait_ms: float,
+    env_workers: int | None,
     temperature: float,
     top_p: float,
+    export_mjai_dir: Path | None,
     cancel: Callable[[], bool] | None,
     on_match: Callable[[dict[str, Any], list[dict[str, Any]]], None] | None,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if not match_specs:
+        return [], {}
+    total_matches = len(match_specs)
+    has_llm = any(s in llm_configs for s in player_specs)
+    has_mjai = any(s in mjai_configs for s in player_specs)
+    use_batched = (
+        run_match is _ORIGINAL_RUN_MATCH
+        and (
+            (device == 'cuda:0' and bool(policies))
+            or (num_tables is not None and num_tables > 1)
+            or (env_workers is not None and env_workers >= 1)
+        )
+    )
+    if use_batched:
+        from mahjong.arena.batched_eval import MatchSpec, run_arena_matches
+
+        built_specs = [
+            s if isinstance(s, MatchSpec) else MatchSpec(**s)
+            for s in match_specs
+        ]
+        if num_tables is not None:
+            effective_tables = min(total_matches, num_tables)
+        elif device == 'cuda:0' and policies:
+            effective_tables = _compute_auto_num_tables(memory_budget, player_specs[:4], len(policies), total_matches)
+        else:
+            effective_tables = min(total_matches, max(1, (os.cpu_count() or 4) // 2))
+        effective_max_batch = max_batch_size if max_batch_size is not None else min(32, max(8, effective_tables * 2))
+        if env_workers is not None:
+            effective_env_workers = env_workers
+        elif effective_tables >= 2 and not has_llm and not has_mjai:
+            effective_env_workers = min(effective_tables, max(2, (os.cpu_count() or 4) // 2), 8)
+        else:
+            effective_env_workers = 0
+        return run_arena_matches(
+            seeds=[],
+            rotate=False,
+            player_specs=player_specs,
+            llm_configs=llm_configs,
+            mjai_configs=mjai_configs,
+            policies=policies,
+            identities=identities,
+            mode=mode,
+            device=device,
+            decision_timeout=decision_timeout,
+            max_windows=max_windows,
+            num_tables=effective_tables,
+            max_batch_size=effective_max_batch,
+            batch_wait_ms=float(batch_wait_ms),
+            env_workers=effective_env_workers,
+            memory_budget=memory_budget,
+            temperature=temperature,
+            top_p=top_p,
+            export_mjai_dir=export_mjai_dir,
+            match_specs=built_specs,
+            cancel=cancel,
+            on_match=on_match,
+        )
+
+    # Sequential single-process execution
     outcomes: list[dict[str, Any]] = []
     profile = profile_for(mode)
     for spec in match_specs:
@@ -162,6 +240,9 @@ def _run_specs(
             elif pspec in llm_configs:
                 players.append(LLMPlayer(llm_configs[pspec]))
                 controllers.append(('llm', None))
+            elif pspec in mjai_configs:
+                players.append(MjaiBotPlayer(mjai_configs[pspec], bridge=bridge, seat=seat))
+                controllers.append(('mjai_bot', None))
             else:
                 derived = int.from_bytes(
                     hashlib.sha256(f"arena/model-sampling/v1:{spec['seed']}:{seat}".encode()).digest()[:8], 'big'
@@ -177,6 +258,11 @@ def _run_specs(
                 )
                 controllers.append(('model', policies[pspec]))
         bridge.bind_controllers(controllers)
+        mjai_path = (
+            None
+            if export_mjai_dir is None
+            else export_mjai_dir / f"match-{spec['match_id']}-seed-{spec['seed']}-rot-{spec['rotation']}.jsonl"
+        )
         outcome = run_match(
             bridge,
             players,
@@ -185,6 +271,7 @@ def _run_specs(
             decision_timeout=decision_timeout,
             max_windows=max_windows,
             cancel=cancel,
+            export_mjai_path=mjai_path,
         )
         outcome.update(
             match_id=spec['match_id'],
@@ -198,7 +285,7 @@ def _run_specs(
             on_match(deepcopy(outcome), deepcopy(identities))
         if outcome['status'] == 'cancelled':
             break
-    return outcomes
+    return outcomes, {}
 
 
 def _load_existing_matches(jsonl_path: Path) -> dict[tuple[int, int, int], dict[str, Any]]:
@@ -210,6 +297,7 @@ def _load_existing_matches(jsonl_path: Path) -> dict[tuple[int, int, int], dict[
             continue
         obj = json.loads(line)
         key = (int(obj['table_id']), int(obj['seed']), int(obj['rotation']))
+        # Prefer complete match if retried
         if key not in records or obj.get('status') == 'complete':
             records[key] = obj
     return records
@@ -301,7 +389,7 @@ def _render_ladder_markdown(report: dict[str, Any]) -> str:
 
     lines.extend([
         '',
-        '*注：参考安定段位按天凤凤南公式 `(6*p1 + 3*p2)/p4 - 2` 计算，强依赖同桌对手池强度，仅作横向参考。',
+        '*注：参考安定段位按天凤凤南公式 `(6*p1 + 3*p2)/p4 - 2` 计算，强依赖同桌对手池强度，仅作内部横向参考。',
     ])
     return '\n'.join(lines) + '\n'
 
@@ -323,6 +411,7 @@ def _build_ladder_report(
     initial_scores = profile_for(mode)['initial_scores']
     num_players = len(identities)
 
+    # Identify complete 4-rotation seed groups per (table_id, seed)
     by_group: dict[tuple[int, int], list[dict[str, Any]]] = {}
     for rec in outcomes:
         by_group.setdefault((int(rec['table_id']), int(rec['seed'])), []).append(rec)
@@ -467,16 +556,24 @@ def run_ladder_benchmark(
     anchor: str | None = None,
     device: str = 'auto',
     gpu_memory_gib: float = 16.0,
+    num_tables: int | None = None,
+    max_batch_size: int | None = None,
+    batch_wait_ms: float = 2.0,
+    env_workers: int | None = None,
     temperature: float = DEFAULT_INFERENCE_TEMPERATURE,
     top_p: float = DEFAULT_INFERENCE_TOP_P,
     decision_timeout: float = 120.0,
     max_windows: int = 20000,
     llm_config: str | None = None,
+    mjai_bot_config: str | None = None,
+    export_mjai_dir: str | Path | None = None,
     resume: bool = False,
     bootstrap_samples: int = 500,
+    llm_and_mjai_warn_ok: bool = True,
     cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Run a resumable balanced 4-player Plackett-Luce ladder across M >= 4 models."""
+    del llm_and_mjai_warn_ok
     if mode not in ('hanchan', 'tonpuu'):
         raise MahjongError('CONFIG_INVALID', '天梯赛仅支持 hanchan 或 tonpuu 模式（需完整 4 席顺位）')
     if seeds_per_table < 1:
@@ -505,10 +602,11 @@ def run_ladder_benchmark(
     prov_path = out_dir / 'provenance.json'
     jsonl_path = out_dir / 'matches.jsonl'
 
-    resolved_device, memory_budget, llm_configs, policies, identities = _load_participants(
+    resolved_device, memory_budget, llm_configs, mjai_configs, policies, identities = _load_participants(
         parsed_specs,
         device=device,
         llm_config=llm_config,
+        mjai_bot_config=mjai_bot_config,
         gpu_memory_gib=gpu_memory_gib,
     )
 
@@ -562,6 +660,8 @@ def run_ladder_benchmark(
                 spec_meta[mid] = (table_id, g)
                 mid += 1
 
+    write_lock = threading.Lock()
+
     def _on_match(outcome: dict[str, Any], _idents: list[dict[str, Any]]) -> None:
         m_id = int(outcome['match_id'])
         table_id, group_idx = spec_meta[m_id]
@@ -569,36 +669,44 @@ def run_ladder_benchmark(
         rec['table_id'] = table_id
         rec['group_idx'] = group_idx
         key = (table_id, int(rec['seed']), int(rec['rotation']))
-        with jsonl_path.open('a', encoding='utf-8') as stream:
-            stream.write(json.dumps(rec, ensure_ascii=False, allow_nan=False) + '\n')
-        records_by_key[key] = rec
-        rep = _build_ladder_report(
-            records_by_key=records_by_key,
-            tables=tables,
-            identities=identities,
-            mode=mode,
-            device=resolved_device,
-            temperature=temperature,
-            top_p=top_p,
-            anchor_index=anchor_index,
-            bootstrap_seed=root_seed,
-            bootstrap_samples=bootstrap_samples,
-        )
-        _persist_ladder_artifacts(out_dir, rep)
+        with write_lock:
+            with jsonl_path.open('a', encoding='utf-8') as stream:
+                stream.write(json.dumps(rec, ensure_ascii=False, allow_nan=False) + '\n')
+            records_by_key[key] = rec
+            rep = _build_ladder_report(
+                records_by_key=records_by_key,
+                tables=tables,
+                identities=identities,
+                mode=mode,
+                device=resolved_device,
+                temperature=temperature,
+                top_p=top_p,
+                anchor_index=anchor_index,
+                bootstrap_seed=root_seed,
+                bootstrap_samples=bootstrap_samples,
+            )
+            _persist_ladder_artifacts(out_dir, rep)
 
     if pending_specs:
         _run_specs(
             pending_specs,
             player_specs=player_arena_specs,
             llm_configs=llm_configs,
+            mjai_configs=mjai_configs,
             policies=policies,
             identities=identities,
             mode=mode,
+            device=resolved_device,
             memory_budget=memory_budget,
             decision_timeout=decision_timeout,
             max_windows=max_windows,
+            num_tables=num_tables,
+            max_batch_size=max_batch_size,
+            batch_wait_ms=batch_wait_ms,
+            env_workers=env_workers,
             temperature=temperature,
             top_p=top_p,
+            export_mjai_dir=Path(export_mjai_dir) if export_mjai_dir is not None else None,
             cancel=cancel,
             on_match=_on_match,
         )
@@ -685,6 +793,7 @@ def _build_paired_report(
 ) -> dict[str, Any]:
     outcomes = list(records_by_key.values())
     initial_scores = profile_for(mode)['initial_scores']
+    # table_id 0 = baseline (idx 1), table_id 1 = candidate (idx 0), opp = idx 2
     by_seed: dict[int, dict[int, list[dict[str, Any]]]] = {}
     for rec in outcomes:
         by_seed.setdefault(int(rec['seed']), {}).setdefault(int(rec['table_id']), []).append(rec)
@@ -718,6 +827,7 @@ def _build_paired_report(
             for rot in range(4):
                 bm = base_by_rot[rot]
                 cm = cand_by_rot[rot]
+                # Learner seat equals rot (see order construction below)
                 br = int(bm['ranks'][rot])
                 cr = int(cm['ranks'][rot])
                 bn = float(bm['scores'][rot] - initial_scores[rot])
@@ -827,11 +937,17 @@ def run_paired_benchmark(
     root_seed: int | None = None,
     device: str = 'auto',
     gpu_memory_gib: float = 16.0,
+    num_tables: int | None = None,
+    max_batch_size: int | None = None,
+    batch_wait_ms: float = 2.0,
+    env_workers: int | None = None,
     temperature: float = DEFAULT_INFERENCE_TEMPERATURE,
     top_p: float = DEFAULT_INFERENCE_TOP_P,
     decision_timeout: float = 120.0,
     max_windows: int = 20000,
     llm_config: str | None = None,
+    mjai_bot_config: str | None = None,
+    export_mjai_dir: str | Path | None = None,
     resume: bool = False,
     bootstrap_samples: int = 4000,
     cancel: Callable[[], bool] | None = None,
@@ -854,10 +970,11 @@ def run_paired_benchmark(
     prov_path = out_dir / 'provenance.json'
     jsonl_path = out_dir / 'matches.jsonl'
 
-    resolved_device, memory_budget, llm_configs, policies, identities = _load_participants(
+    resolved_device, memory_budget, llm_configs, mjai_configs, policies, identities = _load_participants(
         parsed_specs,
         device=device,
         llm_config=llm_config,
+        mjai_bot_config=mjai_bot_config,
         gpu_memory_gib=gpu_memory_gib,
     )
 
@@ -890,7 +1007,7 @@ def run_paired_benchmark(
     for g in range(seed_groups):
         env_seed = derive_seed(effective_root, f'mahjong-rl/eval-env/v1/{g}')
         for rot in range(4):
-            for table_id, learner_idx in ((0, 1), (1, 0)):
+            for table_id, learner_idx in ((0, 1), (1, 0)):  # 0=baseline, 1=candidate
                 key = (table_id, int(env_seed), rot)
                 existing = records_by_key.get(key)
                 if existing is not None and existing.get('status') == 'complete':
@@ -911,6 +1028,8 @@ def run_paired_benchmark(
                 spec_meta[mid] = (table_id, g)
                 mid += 1
 
+    write_lock = threading.Lock()
+
     def _on_match(outcome: dict[str, Any], _idents: list[dict[str, Any]]) -> None:
         m_id = int(outcome['match_id'])
         table_id, group_idx = spec_meta[m_id]
@@ -919,35 +1038,43 @@ def run_paired_benchmark(
         rec['side'] = 'candidate' if table_id == 1 else 'baseline'
         rec['group_idx'] = group_idx
         key = (table_id, int(rec['seed']), int(rec['rotation']))
-        with jsonl_path.open('a', encoding='utf-8') as stream:
-            stream.write(json.dumps(rec, ensure_ascii=False, allow_nan=False) + '\n')
-        records_by_key[key] = rec
-        rep = _build_paired_report(
-            records_by_key=records_by_key,
-            target_groups=seed_groups,
-            identities=identities,
-            mode=mode,
-            device=resolved_device,
-            temperature=temperature,
-            top_p=top_p,
-            root_seed=effective_root,
-            bootstrap_samples=bootstrap_samples,
-        )
-        _persist_paired_artifacts(out_dir, rep)
+        with write_lock:
+            with jsonl_path.open('a', encoding='utf-8') as stream:
+                stream.write(json.dumps(rec, ensure_ascii=False, allow_nan=False) + '\n')
+            records_by_key[key] = rec
+            rep = _build_paired_report(
+                records_by_key=records_by_key,
+                target_groups=seed_groups,
+                identities=identities,
+                mode=mode,
+                device=resolved_device,
+                temperature=temperature,
+                top_p=top_p,
+                root_seed=effective_root,
+                bootstrap_samples=bootstrap_samples,
+            )
+            _persist_paired_artifacts(out_dir, rep)
 
     if pending_specs:
         _run_specs(
             pending_specs,
             player_specs=player_arena_specs,
             llm_configs=llm_configs,
+            mjai_configs=mjai_configs,
             policies=policies,
             identities=identities,
             mode=mode,
+            device=resolved_device,
             memory_budget=memory_budget,
             decision_timeout=decision_timeout,
             max_windows=max_windows,
+            num_tables=num_tables,
+            max_batch_size=max_batch_size,
+            batch_wait_ms=batch_wait_ms,
+            env_workers=env_workers,
             temperature=temperature,
             top_p=top_p,
+            export_mjai_dir=Path(export_mjai_dir) if export_mjai_dir is not None else None,
             cancel=cancel,
             on_match=_on_match,
         )

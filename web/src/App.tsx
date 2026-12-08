@@ -1,10 +1,12 @@
 import { useI18n, LanguageSwitcher } from "./i18n";
 import { useEffect, useRef, useState } from "react";
-import { Cpu, LayoutGrid, X } from "lucide-react";
+import { BarChart3, Cpu, History, LayoutGrid, X } from "lucide-react";
 import * as api from "./api";
 import type { Candidate, Catalog, Mode, Table, SpectatorControl, SetupConfig } from "./types";
 import { Setup, ModelLibrary } from "./Setup";
 import { Game } from "./Game";
+import { Review } from "./Review";
+import { Bench } from "./Bench";
 import { randomCast } from "./cast";
 import { SoundControl } from "./sound";
 const invalidPage = (error: unknown) => error instanceof api.ApiError &&
@@ -18,7 +20,8 @@ export function App() {
   }, [locale, t]);
   const [catalog, setCatalog] = useState<Catalog>({ runs: [], errors: [] }),
     [table, setTable] = useState<Table | null>(null),
-    [view, setView] = useState<"lobby" | "models">("lobby"),
+    [view, setView] = useState<"lobby" | "models" | "review" | "bench">("lobby"),
+    [reviewPrefill, setReviewPrefill] = useState<{ mjaiJsonl: string; mode: Mode } | null>(null),
     [ready, setReady] = useState(false),
     [pending, setPending] = useState(false),
     [error, setError] = useState(""),
@@ -297,6 +300,32 @@ export function App() {
   const refresh = () => {
     void run(async () => setCatalog(await api.refreshCatalog()));
   };
+  async function exportMjai() {
+    if (!table) return;
+    await run(async () => {
+      const data = await api.tableMjai();
+      const blob = new Blob([data.mjai_jsonl], { type: "application/x-ndjson" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `riichilm-${table.table_id.slice(0, 8)}.jsonl`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
+  }
+  async function reviewTable() {
+    if (!table) return;
+    try {
+      const data = await api.tableMjai();
+      setReviewPrefill({ mjaiJsonl: data.mjai_jsonl, mode: data.mode });
+      await exit();
+      setView("review");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
   const reconnect = () => {
     void run(async () => {
       await api.initialize();
@@ -366,13 +395,34 @@ export function App() {
                     {catalog.runs.reduce((n, r) => n + r.checkpoints.filter((c) => c.selectable).length, 0)}
                   </span>
                 </button>
+                <button
+                  type="button"
+                  className={`nav-tab ${view === "review" ? "is-active" : ""}`}
+                  aria-current={view === "review" ? "page" : undefined}
+                  onClick={() => {
+                    setReviewPrefill(null);
+                    setView("review");
+                  }}
+                >
+                  <History size={14} />
+                  {t("牌谱复盘")}
+                </button>
+                <button
+                  type="button"
+                  className={`nav-tab ${view === "bench" ? "is-active" : ""}`}
+                  aria-current={view === "bench" ? "page" : undefined}
+                  onClick={() => setView("bench")}
+                >
+                  <BarChart3 size={14} />
+                  {t("评测基准")}
+                </button>
               </nav>
             </div>
 
             <div className="topbar-status">
-              <span className="device-pill">
-                <span className={`device-dot ${ready ? "is-ready" : ""}`} aria-hidden="true" />
-                {ready ? t("本地牌馆") : t("连接中")} · {device.toUpperCase()}
+              <span className={`device-pill ${!ready || error ? "is-alert" : "is-quiet"}`}>
+                <span className={`device-dot ${ready && !error ? "is-ready" : ""}`} aria-hidden="true" />
+                {error ? t("状态异常") : ready ? t("本地牌馆") : t("连接中")} · {device.toUpperCase()}
               </span>
               <SoundControl />
               <LanguageSwitcher />
@@ -402,7 +452,19 @@ export function App() {
               onContinue={() => action()}
               onExit={exit}
               onControl={control}
+              onExportMjai={exportMjai}
+              onReviewTable={reviewTable}
               cast={cast}
+            />
+          ) : view === "bench" ? (
+            <Bench onBack={() => setView("lobby")} />
+          ) : view === "review" ? (
+            <Review
+              catalog={catalog}
+              initialMjai={reviewPrefill?.mjaiJsonl}
+              initialMode={reviewPrefill?.mode || "hanchan"}
+              onBack={() => setView("lobby")}
+              onRefreshCatalog={refresh}
             />
           ) : view === "models" ? (
             <ModelLibrary
