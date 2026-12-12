@@ -47,22 +47,22 @@ The code includes training and evaluation for reinforcement learning. Only the t
 | **Reuse shared context** | Up to eight decisions share a training trunk within the same round and view. Eligible GPU BF16 runs use compiled layers, fused Adam, merged projections, and CPU lookahead. |
 | **Train on one GPU** | The default 101.48M-parameter model trains on a single GPU. A measured BF16 training sample peaked at 4.12 GiB allocated / 6.45 GiB reserved; see the reference setup and throughput below. |
 | **Resume the actual run** | Checkpoints retain model, optimizer, RNG, progress, and data cursor. RL supports READY/PREPARED round boundaries and recomputation of interrupted work. |
-| **Local arena** | Assign a separate model, MJAI bot, external LLM or random policy to each seat. Play as East or watch four agents. |
+| **3D local arena** | Assign a separate model, MJAI bot, external LLM or random policy to each seat. Play as East or watch four agents. |
 | **Replay analysis** | Load MJAI or Tenhou JSON. Inspect legal action probabilities and compare two policies at each decision. |
 | **Evaluation** | Measure tile efficiency, test on your own discard problems or rotate seats on identical deals with `mahjong bench`. |
 
 ## A look at the arena
 
-![RiichiLM lobby](assets/screenshots/lobby-en.png)
+![RiichiLM lobby with a choice of opponents for each seat](assets/screenshots/lobby-en.png)
 
-Choose a single round, an East-only game or a hanchan. The lobby, model library, replay viewer and benchmark reports are available in English, Chinese and Japanese.
+Play a single round, an East-only game or a hanchan. The arena, model library, replay viewer and benchmark reports are available in English, Chinese and Japanese. The AI seats in these examples use random policies.
 
-![RiichiLM AI spectator table](assets/screenshots/spectator-en.png)
+![All four 7 Man tiles highlighted in the hand, discards and open melds on the 3D table](assets/screenshots/table-en.webp)
 
-Pause a four-AI game, advance one turn or switch seats to see the hand from another player's perspective. Both screenshots use random policies.
-
-- **During play**, hover over a tile in your hand, even on another player's turn. Matching visible tiles light up and a counter shows how many you can see. Hover over a discard marked with a gold dot to preview the waits and remaining copies.
-- **At the end of a round**, watch the last discards land before the table shows who won and which tile decided the hand. On an exhaustive draw, players in tenpai reveal their hands and waits. The results show yaku and point changes in sequence. Press `M` for sound or choose **View table** to inspect the final position.
+- **Count visible tiles.** Hover over the 7 Man in your hand. One copy is in the discards across the table, and the players on your left and right each have one in a meld. All four light up. A called tile leaves a translucent copy in the discards that does not count twice. Hover over a tile with a gold dot to preview your waits and remaining copies.
+- **Follow each turn.** See who calls a discard, which meld it completes and what the caller discards next. After riichi, each automatic discard appears beside your hand first. Choose a pace in the table settings. With WebGL 2, the tiles reflect light as they turn. Press `M` for sound.
+- **[Watch four AIs play](assets/screenshots/spectator-en.png).** Pause, step through the game or switch seats to see the same turn from another player's perspective.
+- **[Check the result](assets/screenshots/result-en.webp).** The winning discard lights up on ron. On tsumo, the winning tile spins and lands beside the winner's hand. The tiles tip over one by one, followed by the yaku and score changes. On an exhaustive draw, players in tenpai reveal their hands and waits. Choose **View table** to inspect the final position.
 
 ## Train with your own inputs
 

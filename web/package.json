@@ -10,16 +10,18 @@
     "test:ui": "npm run build && playwright test --config playwright.ui.config.ts"
   },
   "dependencies": {
+    "lucide-react": "0.577.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",
-    "lucide-react": "0.577.0"
+    "three": "0.187.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.58.2",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
+    "@types/three": "0.187.0",
     "@vitejs/plugin-react": "5.1.4",
     "typescript": "5.9.3",
-    "vite": "7.3.1",
-    "@playwright/test": "1.58.2"
+    "vite": "7.3.1"
   }
 }

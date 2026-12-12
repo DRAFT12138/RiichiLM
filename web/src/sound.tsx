@@ -43,6 +43,7 @@ function syncMixer() {
   if (!audio) return;
   const { ctx, effects } = audio;
   const audible = enabled && !document.hidden && ctx.state === "running";
+  if (!audible || !volume) stopTableImpacts();
   effects.gain.setTargetAtTime(audible ? volume : 0, ctx.currentTime, 0.008);
   if (!audible || !scene || !musicOn || musicVolume === 0) {
     if (music) {
@@ -109,11 +110,14 @@ export function useArenaAudio(table: Table | null, inLobby: boolean) {
   useEffect(() => {
     window.addEventListener("pointerdown", unlock);
     window.addEventListener("keydown", unlock);
+    window.addEventListener("pagehide", stopTableImpacts);
     document.addEventListener("visibilitychange", syncMixer);
     return () => {
       window.removeEventListener("pointerdown", unlock);
       window.removeEventListener("keydown", unlock);
+      window.removeEventListener("pagehide", stopTableImpacts);
       document.removeEventListener("visibilitychange", syncMixer);
+      stopTableImpacts();
     };
   }, []);
 }
@@ -135,11 +139,105 @@ const cues = {
   yaku: [880], count: [440, 587, 740, 880], settle: [587, 1175],
   draw: [440, 370, 294], final: [294, 440, 587, 740, 880, 1175],
 };
-type Cue = keyof typeof cues;
+// Keep the whoosh in phase with the mesh. Both rotations slow to a stop
+// at contact, even when the renderer misses an intermediate frame.
+export const tsumoFlightSeconds = 1.14;
+export function tsumoSpin(u: number) {
+  return u * (1 + (1 - u) * (.3 + .7 * u));
+}
+
+const impactSeconds = { tileFall: 0.08, ronHit: 0.24, tsumoLaunch: tsumoFlightSeconds, tsumoLand: 0.32 };
+type Impact = keyof typeof impactSeconds;
+type Cue = keyof typeof cues | Impact;
+const isImpact = (cue: Cue): cue is Impact => cue in impactSeconds;
+
+// Generate the physical sounds once. Only start a sample when the animation
+// reaches contact, so skipping a reveal cannot leave a queue of future hits.
+const impacts = new Map<Impact, AudioBuffer>();
+function impactSample(ctx: AudioContext, cue: Impact) {
+  const cached = impacts.get(cue);
+  if (cached) return cached;
+  const rate = 24000;
+  const duration = impactSeconds[cue];
+  const sample = ctx.createBuffer(1, rate * duration, rate);
+  const data = sample.getChannelData(0);
+  const { sin, exp, PI } = Math;
+  let air = 0, low = 0;
+  for (let i = 0; i < data.length; i++) {
+    const t = i / rate;
+    const phase = 2 * PI * t;
+    const noise = Math.random() * 2 - 1;
+    air += (noise - air) * 0.24;
+    // A sharp edge followed by two short, inharmonic resonances of the tile.
+    const clack = 0.23 * (noise - air) * exp(-260 * t)
+      + 0.18 * sin(phase * 1860) * exp(-165 * t)
+      + 0.14 * sin(phase * 510) * exp(-80 * t);
+    const thump = 0.28 * sin(phase * 103 + 5 * (1 - exp(-95 * t))) * exp(-25 * t);
+    let sound = clack + thump;
+    if (cue === "tileFall") {
+      // The face touches down a few milliseconds after the leading edge.
+      const face = Math.max(0, t - 0.006);
+      sound = 0.6 * clack + (0.09 * sin(2 * PI * 295 * face) + 0.13 * air) * exp(-83 * face);
+    } else if (cue === "ronHit") {
+      sound += (0.34 * air + 0.09 * sin(phase * 2637)) * exp(-27 * t);
+    } else if (cue === "tsumoLaunch") {
+      // Match the two forward rolls in tableEffects. Each broad face cuts
+      // through the air once per turn, quieter at the top of the arc.
+      const u = t / duration;
+      const sweep = sin(4 * PI * tsumoSpin(u)) ** 4;
+      low += (air - low) * 0.045;
+      sound += (air - low) * (0.31 - 0.72 * u * (1 - u)) * sweep;
+    } else {
+      // The final, much smaller bounce lasts 160 ms.
+      sound += 0.15 * sin(phase * 216) * exp(-35 * t);
+      const rebound = t - 0.16;
+      if (rebound > 0) sound += (0.11 * sin(2 * PI * 340 * rebound) + 0.13 * air) * exp(-61 * rebound);
+    }
+    data[i] = sound * Math.min(1, i / 8, (data.length - i) / 120);
+  }
+  impacts.set(cue, sample);
+  return sample;
+}
+
+const activeImpacts = new Map<AudioBufferSourceNode, GainNode>();
+let lastImpact = -Infinity;
+
+export function stopTableImpacts() {
+  for (const [source, level] of activeImpacts) {
+    const now = source.context.currentTime;
+    // Cancel a superseded hit before its attack. Fade only an audible tail.
+    if (now <= lastImpact) source.stop(now);
+    else {
+      level.gain.setTargetAtTime(0, now, 0.002);
+      source.stop(now + 0.01);
+    }
+  }
+  activeImpacts.clear();
+  lastImpact = -Infinity;
+}
 
 export function playCue(cue: Cue, delay = 0) {
   if (!enabled || !volume || !audio || audio.ctx.state !== "running" || document.hidden) return;
   const { ctx, effects } = audio;
+  if (isImpact(cue)) {
+    // A delayed frame can cross multiple contacts. Prioritize the main
+    // impact, and leave room for the normal 59 ms gaps between hand tiles.
+    if (cue !== "tileFall") stopTableImpacts();
+    else if (ctx.currentTime + delay - lastImpact < 0.032) return;
+    const source = ctx.createBufferSource();
+    source.buffer = impactSample(ctx, cue);
+    const level = ctx.createGain();
+    if (cue === "tileFall") {
+      source.playbackRate.value = 0.94 + Math.random() * 0.12;
+      level.gain.value = 0.84 + Math.random() * 0.16;
+    }
+    source.connect(level).connect(effects);
+    source.onended = () => activeImpacts.delete(source);
+    lastImpact = ctx.currentTime + delay;
+    source.start(lastImpact);
+    activeImpacts.set(source, level);
+    return;
+  }
   const contact = cue === "tile" || cue === "drawTile" || cue === "select";
   // A short noisy transient gives the clack an uneven edge. Drawing a tile
   // uses a longer, quieter brush across the felt.
@@ -293,7 +391,8 @@ export function useTableSound(table: Table, replaying: boolean, impactDelay: num
         playCue(meld.name === "MELD_CHI" ? "chi" : meld.name === "MELD_PON" ? "pon" : "kan");
       }
       if (p.river.length > before.river.length) {
-        playCue("tile", p.seat === (table.viewer ?? 0) ? 0 : impactDelay);
+        if (p.seat === (table.viewer ?? 0) && p.river.at(-1)?.tsumogiri && impactDelay) playCue("drawTile");
+        playCue("tile", impactDelay);
       }
     }
     if (table.dora_indicators.length > old.dora_indicators.length) playCue("dora", 0.28);

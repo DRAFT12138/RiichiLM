@@ -71,7 +71,12 @@ export function countVisibleTile(table: Table, kind: string, viewer: number): nu
     }
   }
   for (const winner of table.result?.winners ?? []) {
-    if (winner.tsumo && winner.actor !== viewer && normalizeTileKind(winner.winning_tile) === kind) count++;
+    if (winner.actor === viewer) continue;
+    for (const tile of winner.hand) {
+      if (normalizeTileKind(tile) === kind) count++;
+    }
+    // A ron tile was counted in the river, even in a multi-ron.
+    if (winner.tsumo && normalizeTileKind(winner.winning_tile) === kind) count++;
   }
   return count;
 }

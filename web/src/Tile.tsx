@@ -96,6 +96,7 @@ export function Tile({
     .join(" ");
   const face = (
     <>
+      <span className="tile-depth" aria-hidden="true" />
       <img
         className="tile-body"
         src={image(back ? "Back" : "Front")}
@@ -122,6 +123,7 @@ export function Tile({
       type="button"
       className={className}
       style={dragOffsetY < -4 ? { transform: `translateY(${dragOffsetY}px)` } : undefined}
+      data-tile={back ? undefined : tile}
       aria-label={label}
       aria-description={description}
       title={name}
@@ -138,6 +140,7 @@ export function Tile({
   ) : (
     <span
       className={className}
+      data-tile={back ? undefined : tile}
       aria-label={label}
       aria-description={back ? undefined : description}
       title={back ? undefined : name}

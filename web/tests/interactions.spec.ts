@@ -1302,8 +1302,8 @@ test("floating controls fit desktop and mobile without covering hand, rivers or 
   ];
   await openFixture(page, table);
   await expect(page.locator(".meld-source")).toHaveText("上家 · 碰");
-  for (const width of [1440, 900, 390]) {
-    await page.setViewportSize({ width, height: 900 });
+  for (const [width, height] of [[1440, 900], [900, 900], [390, 900], [320, 690], [360, 640]]) {
+    await page.setViewportSize({ width, height });
     await page.screenshot({ path: `/tmp/majang-table-${width}.png` });
     const hand = await page.locator(".self-hand").boundingBox();
     const controls = await page.locator(".table-controls").boundingBox();
@@ -1313,6 +1313,11 @@ test("floating controls fit desktop and mobile without covering hand, rivers or 
       felt!.x + felt!.width,
     );
     expect(controls!.y + controls!.height).toBeLessThan(hand!.y);
+    if (width <= 390) {
+      const rail = (await page.locator(".felt-rail").boundingBox())!;
+      expect(rail.y + rail.height).toBeGreaterThan(hand!.y + hand!.height);
+      await page.locator(".tenpai-badge").click({ trial: true });
+    }
     for (const control of await page
       .locator(
         ".response-context, .turn-status, .action-buttons .button, .choice-panel",
@@ -1489,9 +1494,21 @@ test("illustrated result keeps scores and actions reachable at desktop and phone
 
 test("round arrival never blocks a legal discard and respects reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const { actions } = await openFixture(page, snapshot());
+  const start = Date.now();
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(start + 60_000);
+  // Let the first table poll through, then hold the intro until the click.
+  const [{ actions }] = await Promise.all([
+    openFixture(page, snapshot()),
+    expect.poll(async () => {
+      if (await page.locator(".self-hand").isVisible()) return true;
+      await page.clock.fastForward(500);
+      return false;
+    }).toBe(true),
+  ]);
   const intro = page.locator(".round-intro");
-  if (await intro.count()) expect(await intro.evaluate((element) => getComputedStyle(element).pointerEvents)).toBe("none");
+  await expect(intro).toHaveCSS("pointer-events", "none");
+  expect(await intro.evaluate(el => parseFloat(getComputedStyle(el).animationDuration))).toBeLessThan(0.001);
   await page.getByRole("button", { name: "打出 5pr", exact: true }).click();
   await expect.poll(() => actions.length).toBe(1);
 });
@@ -1899,7 +1916,19 @@ test("burst AI discards pace step-by-step with tsumogiri/tedashi cues and respec
   table.players![1].river = [];
   table.players![2].river = [];
   table.players![3].river = [];
-  await openFixture(page, table);
+  const start = Date.now();
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(start + 60_000);
+  const pollMs = 500, stepMs = 1050;
+  // The first table snapshot also needs the polling clock to advance.
+  await Promise.all([
+    openFixture(page, table),
+    expect.poll(async () => {
+      if (await page.locator(".self-hand").isVisible()) return true;
+      await page.clock.fastForward(pollMs);
+      return false;
+    }).toBe(true),
+  ]);
 
   // Simulate all three AIs discarding in a single backend snapshot burst
   table.players![1].river.push({ tile: "4p", tsumogiri: false, riichi: false, called: false, seq: 1 });
@@ -1908,6 +1937,7 @@ test("burst AI discards pace step-by-step with tsumogiri/tedashi cues and respec
   table.live_remaining = 61;
   table.revision = 2;
   table.view_version++;
+  await page.clock.fastForward(pollMs);
 
   // Step 1 (seat 1 tedashi) reveals first while seat 3 is still queued
   await expect(page.locator(".river-1 > span")).toHaveCount(1);
@@ -1918,16 +1948,27 @@ test("burst AI discards pace step-by-step with tsumogiri/tedashi cues and respec
 
   // Polling the same turn again must not flush the queue.
   table.view_version++;
-  await page.waitForTimeout(600);
+  const [repeat] = await Promise.all([
+    page.waitForResponse("**/api/table?*"),
+    page.clock.fastForward(pollMs),
+  ]);
+  expect((await repeat.json()).view_version).toBe(table.view_version);
+  // Check both sides of the original deadline, even after the repeated poll.
+  await page.clock.runFor(stepMs - pollMs - 1);
   await expect(page.locator(".river-2 > span")).toHaveCount(0);
   await expect(page.locator(".self-hand button:enabled")).toHaveCount(0);
   // Only the separated tile moves for a draw discard.
-  await expect(page.locator(".river-2 > span")).toHaveCount(1, { timeout: 2000 });
+  await page.clock.runFor(1);
+  await expect(page.locator(".river-2 > span")).toHaveCount(1);
   await expect(page.locator(".seat-2 .separated-draw.is-tsumogiri-out")).toHaveCount(1);
   await expect(page.locator(".seat-2 .closing-gap")).toHaveCount(0);
-  await expect(page.locator(".river-3 > span")).toHaveCount(1, { timeout: 2500 });
-  await expect(page.locator(".remaining strong")).toHaveText("61", { timeout: 2500 });
+  await expect(page.locator(".river-3 > span")).toHaveCount(0);
+  await page.clock.fastForward(stepMs);
+  await expect(page.locator(".river-3 > span")).toHaveCount(1);
+  await expect(page.locator(".remaining strong")).toHaveText("61");
 
+  await expect(page.locator(".self-hand button:enabled")).toHaveCount(0);
+  await page.clock.fastForward(stepMs);
   await expect(page.locator(".self-hand button:enabled")).toHaveCount(1);
   await expect(page.locator(".river .tsumogiri, .river [data-discard], .river .arriving")).toHaveCount(0);
   // Switch AI discard pace to Instant in Table settings; next burst reveals all seats immediately
@@ -1938,7 +1979,9 @@ test("burst AI discards pace step-by-step with tsumogiri/tedashi cues and respec
   table.players![3].river.push({ tile: "8m", tsumogiri: true, riichi: false, called: false, seq: 6 });
   table.revision = 3;
   table.view_version++;
-  await expect(page.locator(".river-3 > span")).toHaveCount(2, { timeout: 1200 });
+  await page.clock.fastForward(pollMs);
+  for (const seat of [1, 2, 3]) await expect(page.locator(`.river-${seat} > span`)).toHaveCount(2);
+  await expect(page.locator(".river .arriving")).toHaveCount(0);
 });
 
 test("music switches between the lobby and table without leaving a second track playing", async ({ page }) => {
@@ -2031,6 +2074,27 @@ test("music uses the launch gesture, follows spectator pause and stops when mute
   await expect(page.getByRole("slider", { name: "音乐音量" })).toHaveValue("0.45");
 });
 
+test("table perspective converges toward the far seat and keeps the player's hand readable", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { actions } = await openFixture(page, snapshot());
+  const near = (await page.locator(".river-0 .tile").first().boundingBox())!;
+  const far = (await page.locator(".river-2 .tile").first().boundingBox())!;
+  expect(near.width).toBeGreaterThan(far.width);
+  for (const seat of [1, 3]) {
+    const offsets = await page.locator(`.seat-${seat} .opponent-hand .tile.back`).evaluateAll(tiles =>
+      tiles.map(tile => tile.getBoundingClientRect())
+        .sort((a, b) => a.top - b.top)
+        .map(box => Math.abs(box.left + box.width / 2 - innerWidth / 2)),
+    );
+    expect(offsets[0], `seat ${seat} converges toward the far end`).toBeLessThan(offsets.at(-1)!);
+  }
+  const red = page.getByRole("button", { name: "打出 5pr", exact: true });
+  const face = (await red.locator(".tile-face").boundingBox())!;
+  expect(face.height).toBeGreaterThan(face.width);
+  await red.click();
+  await expect.poll(() => actions).toEqual(["discard"]);
+});
+
 test("large hands stay on one line and four full rivers fit around the scores", async ({ page }) => {
   const table = snapshot();
   for (const player of table.players!) {
@@ -2062,6 +2126,9 @@ test("large hands stay on one line and four full rivers fit around the scores", 
 });
 
 test("hovering a locked hand tracks visible tiles through AI thinking and queued discards", async ({ page }) => {
+  const start = Date.now();
+  await page.clock.install({ time: start });
+  const pollMs = 500, stepMs = 1050;
   const table = snapshot([]);
   table.busy = true;
   table.active_seats = [2];
@@ -2071,6 +2138,7 @@ test("hovering a locked hand tracks visible tiles through AI thinking and queued
   table.players![0].drawn = null;
   table.players![1].river.push({ tile: "5p", tsumogiri: true, riichi: false, called: false, seq: 1 });
   const { actions } = await openFixture(page, table);
+  await page.clock.pauseAt(start + 60_000);
   const red = page.getByRole("button", { name: "打出 5pr", exact: true });
   await expect(red).toBeDisabled();
   await red.hover();
@@ -2090,16 +2158,20 @@ test("hovering a locked hand tracks visible tiles through AI thinking and queued
   table.revision++;
   table.view_version++;
 
+  await page.clock.fastForward(pollMs);
   await expect(page.locator(".river-2 .tile")).toHaveCount(1);
   await expect(red).toBeDisabled();
   await expect(page.locator(".seen-pill")).toContainText("2/4");
   await page.locator(".table-mode").hover();
   await expect(page.locator(".matching-tile")).toHaveCount(0);
   await red.hover();
+  await page.clock.fastForward(stepMs);
   await expect(page.locator(".river-3 .matching-tile")).toHaveCount(1);
   await expect(page.locator(".seen-pill")).toContainText("3/4");
   // A press that began during playback must not discard when the turn unlocks.
+  await expect(red).toBeDisabled();
   await page.mouse.down();
+  await page.clock.fastForward(stepMs);
   await expect(red).toBeEnabled();
   await page.mouse.up();
   expect(actions).toEqual([]);
@@ -2113,6 +2185,7 @@ test("the enlarged wait panel fits all thirteen orphans on desktop and mobile", 
   for (const [width, height, minSize] of [[1440, 900, 40], [1024, 768, 35], [390, 844, 30]]) {
     await page.setViewportSize({ width, height });
     await page.locator(".drawn-tile button").hover();
+    await expect(page.locator(".self-hand .tile").first()).toBeInViewport({ ratio: 1 });
     const waits = page.locator(".wait-item .tile");
     await expect(waits).toHaveCount(13);
     await expect(page.locator(".wait-preview")).toBeInViewport({ ratio: 1 });
@@ -2201,6 +2274,45 @@ test("an opponent's winning draw appears at their hand, then the result scales e
   }
 });
 
+for (const motion of ["standard", "reduced", "no WebGL"] as const) {
+  test(`winning tiles stay public after skipping the ${motion} reveal`, async ({ page }) => {
+    if (motion === "reduced") await page.emulateMedia({ reducedMotion: "reduce" });
+    if (motion === "no WebGL") {
+      await page.addInitScript(() => {
+        HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, {
+          apply: (target, canvas, args) => args[0] === "webgl2" ? null : Reflect.apply(target, canvas, args),
+        });
+      });
+    }
+    const table = snapshot([]);
+    table.players!.forEach(p => { p.river = []; p.drawn = null; });
+    await openFixture(page, table);
+    const hasWebGL = await page.evaluate(() => !!document.createElement("canvas").getContext("webgl2"));
+    table.state = "round_result";
+    table.result = {
+      round_id: 0, revision: 3, kind: "win", reason: null,
+      winners: [{ actor: 2, target: 2, tsumo: true,
+        hand: ["1m", "2m", "3m", "3p", "4p", "5p", "6s", "7s", "8s", "E", "E", "E", "5p"],
+        winning_tile: "5p", melds: [], ura_indicators: [], han: 1, fu: 40, yakuman_units: 0,
+        yaku: ["Y_MENZEN_TSUMO"], dora: 0, aka: 0, ura: 0 }],
+      score_delta: [-700, -400, 1500, -400], scores: [24300, 24600, 26500, 24600], kyotaku: 0, game_over: false,
+    };
+    table.view_version++;
+    await expect(page.locator(".round-announcement.tsumo")).toBeVisible();
+    const canvas = page.locator(".table-effects");
+    if (motion === "reduced") await expect(canvas).toHaveCount(0);
+    else if (!hasWebGL) await expect(canvas).toHaveAttribute("hidden", "");
+    else await expect(canvas).toHaveAttribute("data-active", "true");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "查看牌桌" }).click();
+    await expect(page.locator(".table-effects, [data-revealing]")).toHaveCount(0);
+    await expect(page.locator(".seat-1 .back, .seat-3 .back")).toHaveCount(26);
+    await page.locator(".seat-2 .tsumo-draw .tile").hover();
+    await expect(page.locator(".seen-pill")).toContainText("4/4");
+    await expect(page.locator(".seat-2 .matching-tile")).toHaveCount(3);
+  });
+}
+
 test("only tenpai seats reveal on an exhaustive draw, including an all-zero settlement", async ({ page }) => {
   const table = snapshot([]);
   const hand = ["1m", "2m", "3m", "4m", "5mr", "6m", "2p", "3p", "4p", "6s", "7s", "E", "E"];
@@ -2258,4 +2370,322 @@ test("a failed review close keeps the error and retry action inside the results 
   await review.click();
   await expect(page.locator("#review-mjai-textarea")).toHaveValue(record);
   expect(attempts).toBe(2);
+});
+
+test("a rejected automatic discard waits for a manual retry in the same window", async ({ page }) => {
+  const table = snapshot([discard, { id: "draw", kind: "A_DISCARD", args: ["TILE_9s", "TSUMOGIRI"] }]);
+  const { actions, failNext } = await openFixture(page, table);
+  failNext();
+  await page.getByRole("button", { name: "自动摸切", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("请重试");
+  const tile = page.getByRole("button", { name: "打出 9s", exact: true });
+  await expect(tile).toBeEnabled();
+  table.live_remaining--;
+  table.view_version++;
+  await expect(page.locator(".remaining strong")).toHaveText("39");
+  expect(actions).toEqual(["draw"]);
+  await tile.click();
+  await expect.poll(() => actions).toEqual(["draw", "draw"]);
+});
+
+test("auto-pass stays paused on worker rejection and resumes in a new decision window", async ({ page }) => {
+  const table = snapshot([pass, { id: "pon", kind: "A_PON", args: ["SHIMOCHA", "TILE_5p", "TILE_5p", "TILE_5pr"] }]);
+  table.response_window = true;
+  table.response_trigger = { source: 1, tile: "5p", kind: "discard" };
+  const { actions } = await openFixture(page, table);
+  await page.getByRole("button", { name: "不鸣", exact: true }).click();
+  await expect.poll(() => actions).toEqual(["pass"]);
+  table.command_error = "动作未执行，请重试";
+  table.view_version++;
+  await expect(page.getByRole("button", { name: "跳过", exact: true })).toBeEnabled();
+  await expect(page.getByRole("alert")).toContainText("动作未执行");
+  expect(actions).toEqual(["pass"]);
+  table.command_error = null;
+  table.window = { window_id: 2 };
+  table.view_version++;
+  await expect.poll(() => actions).toEqual(["pass", "pass"]);
+});
+
+test("switching riichi mode resets double-click confirmation on the same tile", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("riichilm.discardMode", "double"));
+  const { actions } = await openFixture(page, snapshot([discard, {
+    id: "riichi", kind: "A_RIICHI_DISCARD", args: discard.args,
+  }]));
+  const tile = page.getByRole("button", { name: "打出 5pr", exact: true });
+  await tile.click();
+  await expect(tile).toHaveClass(/selected/);
+  await page.keyboard.press("r");
+  await expect(tile).not.toHaveClass(/selected/);
+  await tile.click();
+  await expect(tile).toHaveClass(/selected/);
+  await page.getByRole("button", { name: "取消立直", exact: true }).click();
+  await expect(tile).not.toHaveClass(/selected/);
+  expect(actions).toEqual([]);
+  await page.getByRole("button", { name: "立直", exact: true }).click();
+  await tile.click();
+  await expect(tile).toHaveClass(/selected/);
+  await tile.click();
+  await expect.poll(() => actions).toEqual(["riichi"]);
+});
+
+test("Escape and window blur cancel a lifted tile before release", async ({ page }) => {
+  const { actions } = await openFixture(page, snapshot());
+  const tile = page.getByRole("button", { name: "打出 5pr", exact: true });
+  for (const cancel of ["escape", "blur"]) {
+    await tile.hover();
+    const box = (await tile.boundingBox())!;
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y - 40);
+    await expect(tile).toHaveClass(/dragging/);
+    if (cancel === "escape") await page.keyboard.press("Escape");
+    else await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(tile).not.toHaveClass(/dragging/);
+    await page.mouse.up();
+    await tile.dispatchEvent("click", { detail: 1 });
+    await expect(tile).toBeEnabled();
+    expect(actions).toEqual([]);
+  }
+  await tile.click();
+  await expect.poll(() => actions).toEqual(["discard"]);
+});
+
+test("the sideways meld tile is the exact discard, including red fives and upgraded pons", async ({ page }) => {
+  const table = snapshot();
+  const [self, right, top, left] = table.players!;
+  self.hand = self.hand!.slice(0, 10);
+  for (const player of table.players!) player.hand_count = 10;
+  self.melds = [{ name: "MELD_PON", tiles: ["5mr", "5m", "5m"], base_tile: "5m", from: 2, called_tile: "5mr" }];
+  right.melds = [{ name: "MELD_KAKAN", tiles: ["5p", "5p", "5pr", "5p"], base_tile: "5p", from: 3, called_tile: "5p" }];
+  top.melds = [{ name: "MELD_DAIMINKAN", tiles: ["5sr", "5s", "5s", "5s"], base_tile: "5s", from: 0, called_tile: "5sr" }];
+  left.melds = [{ name: "MELD_CHI", tiles: ["6m", "7m", "8m"], base_tile: "6m", from: 2, called_tile: "7m" }];
+  await openFixture(page, table);
+  const meld = (seat: string) => page.locator(seat + " .meld .tile").evaluateAll(tiles =>
+    tiles.map(tile => [tile.getAttribute("aria-label"), tile.classList.contains("sideways")]),
+  );
+  expect(await meld(".self-melds")).toEqual([["5m", false], ["5mr", true], ["5m", false]]);
+  expect(await meld(".seat-1")).toEqual([["5p", false], ["5pr", false], ["5p", true], ["5p", false]]);
+  expect(await meld(".seat-2")).toEqual([["5s", false], ["5sr", true], ["5s", false], ["5s", false]]);
+  expect(await meld(".seat-3")).toEqual([["7m", true], ["6m", false], ["8m", false]]);
+});
+
+test("instant playback marks the latest public discard across seats and never a predecessor after a call", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("riichilm.aiPace", "instant"));
+  const table = snapshot();
+  for (const player of table.players!) player.river = [];
+  await openFixture(page, table);
+  const add = (seat: number, seq: number, tile: string, called = false) =>
+    table.players![seat].river.push({ tile, seq, called, tsumogiri: false, riichi: false });
+  add(2, 1, "4m");
+  add(3, 2, "9p");
+  add(0, 3, "8m");
+  table.view_version++;
+  await expect(page.locator(".river-0 .last-discard .tile")).toHaveAttribute("aria-label", "8m");
+  await expect(page.locator(".last-discard-marker")).toHaveCount(1);
+
+  add(3, 4, "N");
+  add(1, 5, "4s", true);
+  table.view_version++;
+  await expect(page.locator(".river-1 .called .tile")).toHaveAttribute("aria-label", "4s");
+  await expect(page.locator(".last-discard-marker")).toHaveCount(0);
+});
+
+test("a called discard retains translucent sides and only live copies highlight from face to base", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  // Inspect actual rendered pixels without keeping the drawing buffer in normal games.
+  await page.addInitScript(() => {
+    HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, {
+      apply(target, canvas, args) {
+        if (args[0] === "webgl2") args[1] = { ...args[1], preserveDrawingBuffer: true };
+        return Reflect.apply(target, canvas, args);
+      },
+    });
+  });
+  const table = snapshot();
+  const self = table.players![0];
+  self.hand = self.hand!.slice(0, 10);
+  self.melds = [{ name: "MELD_CHI", tiles: ["3p", "4p", "5p"], base_tile: "3p", from: 3, called_tile: "5p" }];
+  await openFixture(page, table);
+  await expect(page.locator(".river-0 .called")).toHaveCount(1);
+  const canvas = page.locator(".table-tiles");
+  await expect(page.locator(".table-tiles:is([hidden], [data-active])")).toHaveCount(1);
+  if (await canvas.isHidden()) {
+    await expect(page.locator(".river-0 .called .tile-depth")).toBeVisible();
+    await expect(page.locator(".self-melds .tile-depth").first()).toBeVisible();
+    return;
+  }
+  const samples = () => canvas.evaluate((layer: HTMLCanvasElement) => {
+    const board = layer.getBoundingClientRect();
+    const buffer = document.createElement("canvas");
+    buffer.width = layer.width;
+    buffer.height = layer.height;
+    const ctx = buffer.getContext("2d")!;
+    ctx.drawImage(layer, 0, 0);
+    function sample(selector: string, offset: number) {
+      const box = document.querySelector(selector)!.getBoundingClientRect();
+      const x = (box.left + box.width / 2 - board.left) * layer.width / board.width;
+      const y = (box.bottom + offset - board.top) * layer.height / board.height;
+      const [r, g, b, a] = ctx.getImageData(x, y, 1, 1).data;
+      return { cyan: g - r, blue: b - r, a };
+    }
+    return {
+      face: sample(".river-0 .called .tile", -3),
+      side: sample(".river-0 .called .tile", 4),
+      base: sample(".river-0 .called .tile", 13),
+      river: sample(".river-0 .tile", 4),
+      meld: sample(".self-melds .tile.sideways", 3),
+    };
+  });
+  const idle = await samples();
+  expect(idle.face.a).toBeGreaterThan(60);
+  expect(idle.face.a).toBeLessThan(200);
+  expect(idle.side.a).toBe(idle.face.a);
+  expect(idle.base.a).toBe(idle.face.a);
+  expect(idle.base.blue).toBeGreaterThan(20);
+  await page.locator(".self-hand .tile").first().hover();
+  await expect.poll(async () => (await samples()).river.cyan).toBeGreaterThan(idle.river.cyan + 35);
+  const lit = await samples();
+  expect(lit.meld.cyan).toBeGreaterThan(idle.meld.cyan + 35);
+  expect(lit.side).toEqual(idle.side);
+});
+
+test("a batched pon plays between the claimed discard and the caller's hand discard", async ({ page }) => {
+  const start = Date.now();
+  await page.clock.install({ time: start });
+  const table = snapshot([]);
+  const [self, , caller, source] = table.players!;
+  for (const player of table.players!) player.river = [];
+  self.drawn = null;
+  table.busy = true;
+  table.active_seats = [3];
+  table.thinking = 3;
+  table.window = null;
+  await openFixture(page, table);
+  await page.clock.pauseAt(start + 60_000);
+
+  // All four events and the next human decision arrive in a single poll.
+  source.river.push(
+    { tile: "7p", seq: 1, called: true, riichi: false, tsumogiri: false },
+    { tile: "9s", seq: 3, called: false, riichi: false, tsumogiri: true },
+  );
+  caller.melds.push({ name: "MELD_PON", tiles: ["7p", "7p", "7p"], base_tile: "7p", from: 3, called_tile: "7p" });
+  caller.hand_count = 10;
+  caller.river.push({ tile: "W", seq: 2, called: false, riichi: false, tsumogiri: false });
+  self.drawn = "8p";
+  table.busy = false;
+  table.active_seats = [0];
+  table.thinking = null;
+  table.window = { window_id: 2 };
+  table.candidates = [discard];
+  table.revision++;
+  table.view_version++;
+
+  const advanceTo = (selector: string) => expect.poll(async () => {
+    await page.clock.fastForward(200);
+    return page.locator(selector).count();
+  }, { intervals: [25], message: selector }).toBe(1);
+  const unlocked = ".self-hand button:enabled";
+  await advanceTo(".river-3 [aria-label='7p']");
+  await expect(page.locator(".river-3 .called, .seat-2 .meld, .action-banner, .river-2 .tile")).toHaveCount(0);
+  await expect(page.locator(".seat-2 .opponent-hand-slot")).toHaveCount(13);
+  await expect(page.locator(unlocked)).toHaveCount(0);
+
+  await advanceTo(".seat-2 .meld");
+  await expect(page.locator(".action-banner.from-pos-2")).toContainText("碰");
+  await expect(page.locator(".river-3 .called [aria-label='7p']")).toHaveCount(1);
+  await expect(page.locator(".river-2 .tile, .seat-2 .separated-draw")).toHaveCount(0);
+  await expect(page.locator(unlocked)).toHaveCount(0);
+
+  await advanceTo(".river-2 [aria-label='W']");
+  await expect(page.locator(".seat-2 .is-tedashi-out")).toHaveCount(1);
+  await expect(page.locator(".seat-2 .separated-draw, .river-3 [aria-label='9s']")).toHaveCount(0);
+  await expect(page.locator(unlocked)).toHaveCount(0);
+  await advanceTo(".river-3 [aria-label='9s']");
+  await expect(page.locator(".seat-3 .is-tsumogiri-out")).toHaveCount(1);
+  await expect(page.locator(unlocked)).toHaveCount(0);
+  await advanceTo(unlocked);
+  await expect(page.locator(".self-hand .drawn-tile .tile")).toHaveAttribute("data-tile", "8p");
+});
+
+test("batched riichi auto-discards draw and land only on the viewer's turns", async ({ page }) => {
+  const start = Date.now();
+  await page.clock.install({ time: start });
+  const table = snapshot([]);
+  const players = table.players!;
+  for (const player of players) player.river = [];
+  players[0].drawn = null;
+  players[0].riichi = true;
+  players[0].score = 24000;
+  players[0].river.push({ tile: "P", seq: 1, riichi: true, tsumogiri: false, called: false });
+  table.kyotaku = 1;
+  table.busy = true;
+  table.window = null;
+  table.thinking = 1;
+  table.active_seats = [1];
+  const { actions } = await openFixture(page, table);
+  await page.clock.pauseAt(start + 60_000);
+
+  // Both automatic discards are already public in the next snapshot.
+  const burst = ["4p", "S", "N", "8p", "9s", "4m", "3p", "F"];
+  burst.forEach((tile, i) => players[(i + 1) % 4].river.push({
+    tile, seq: i + 2, riichi: false, tsumogiri: true, called: false,
+  }));
+  table.live_remaining -= burst.length;
+  table.revision += burst.length;
+  table.view_version++;
+  await page.clock.fastForward(500);
+
+  const draw = page.locator(".self-hand .drawn-tile .tile");
+  const landed = page.locator(".river-0 > span:not(.arriving) .tile");
+  const stepMs = 1050;
+  for (const [round, tile] of ["8p", "F"].entries()) {
+    for (const seat of [1, 2, 3]) {
+      await expect(page.locator(`.river-${seat} .arriving`)).toHaveCount(1);
+      await expect(page.locator(".river-0 > span")).toHaveCount(round + 1);
+      await expect(draw).toHaveCount(0);
+      await page.clock.fastForward(stepMs);
+    }
+    await expect(page.locator(".river-0 .arriving")).toHaveCount(1);
+    await expect(draw).toHaveAttribute("data-tile", tile);
+    await expect(landed).toHaveCount(round + 1);
+    await expect(page.locator(".self-hand button:enabled")).toHaveCount(0);
+    await page.clock.fastForward(stepMs);
+    await expect(landed).toHaveCount(round + 2);
+    await expect(landed.last()).toHaveAttribute("data-tile", tile);
+    await expect(draw).toHaveCount(0);
+  }
+  expect(actions).toEqual([]);
+});
+
+test("the first playing snapshot deals before replaying three opening discards", async ({ page }) => {
+  const start = Date.now();
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(start + 60_000);
+  const table = snapshot();
+  table.live_remaining = 66;
+  table.players!.forEach((p, seat) => {
+    p.dealer = seat === 1;
+    p.wind = "NESW"[seat];
+    p.river = seat ? [{ tile: ["", "E", "9m", "4s"][seat], seq: seat - 1,
+      called: false, riichi: false, tsumogiri: false }] : [];
+  });
+  table.players![0].hand_count = 14;
+  const advanceTo = (selector: string) => expect.poll(async () => {
+    await page.clock.fastForward(200);
+    return page.locator(selector).count();
+  }, { intervals: [25], message: selector }).toBe(1);
+  const opening = openFixture(page, table);
+  await expect(page.locator(".illustrated-loading")).toBeVisible();
+  await advanceTo(".self-hand");
+  await opening;
+  const earlyTurn = page.locator(".self-hand .drawn-tile, .self-hand button:enabled");
+  await expect(page.locator(".river > span")).toHaveCount(0);
+  await expect(earlyTurn).toHaveCount(0);
+  for (const seat of [1, 2, 3]) {
+    await advanceTo(`.river-${seat} .arriving`);
+    await expect(page.locator(".river > span")).toHaveCount(seat);
+    await expect(earlyTurn).toHaveCount(0);
+  }
+  await advanceTo(".self-hand button:enabled");
+  await expect(page.locator(".self-hand .drawn-tile .tile")).toHaveAttribute("data-tile", "9s");
 });

@@ -238,6 +238,8 @@ export interface Meld {
   base_tile: string;
   from?: number | null;
   called_tile?: string | null;
+  created_event?: number;
+  updated_event?: number | null;
 }
 export interface Player {
   seat: number;

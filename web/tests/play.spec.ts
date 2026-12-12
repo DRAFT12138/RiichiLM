@@ -84,6 +84,8 @@ test("LLM opponents can be selected independently for several seats", async ({ p
 test("real random single game, action selection and final result", async ({
   page,
 }) => {
+  // A full wall at standard pace includes separate calls and forced draws.
+  test.setTimeout(180_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
@@ -111,18 +113,21 @@ test("real random single game, action selection and final result", async ({
     const b = await fetch("/api/bootstrap").then((r) => r.json());
     return b.generation;
   });
+  const result = page.locator(".result-modal");
+  const action = page.locator(".self-hand button:enabled, .pass-button:enabled").first();
+  const error = page.locator(".error-banner");
   for (let i = 0; i < 180; i++) {
-    if (await page.locator(".result-modal").count()) break;
-    const tile = page.locator(".self-hand button:not(:disabled)").first();
-    // A disabled pass can linger during playback and disappear on the next draw.
-    const pass = page.getByRole("button", { name: "跳过", exact: true, disabled: false });
-    if (await tile.count()) {
-      await tile.click();
-    } else if (await pass.count()) await pass.click();
-    await expect(page.locator(".error-banner")).toHaveCount(0);
-    await page.waitForTimeout(600);
+    // An AI discard or a call can change the available controls between frames.
+    await action.or(result).or(error).first().waitFor({ state: "visible" });
+    await expect(error).toHaveCount(0);
+    if (await result.isVisible()) break;
+    const [response] = await Promise.all([
+      page.waitForResponse("**/api/table/action"),
+      action.click(),
+    ]);
+    expect(response.ok()).toBeTruthy();
   }
-  await expect(page.locator(".result-modal")).toBeVisible();
+  await expect(result).toBeVisible();
   await expect(page.getByText("未领取供托：", { exact: false })).toBeVisible();
   await expect(page.locator(".score-results>div")).toHaveCount(4);
   expect(errors).toEqual([]);

@@ -808,6 +808,7 @@ textarea:focus-visible {
 
 .tile {
   --tile-size: 48px;
+  --depth: calc(var(--tile-size) * .62);
   width: var(--tile-size);
   height: calc(var(--tile-size) * 1.36);
   padding: 0;
@@ -1047,11 +1048,6 @@ button.tile:not(:disabled) {
 .felt-frame {
   width: 100%;
   height: 100%;
-  border-radius: 0;
-  padding: 5px;
-  background: linear-gradient(145deg, #482c30, #221728 38%, #130e1d 65%, #533434);
-  border: 0;
-  box-shadow: inset 0 0 0 1px rgba(236, 203, 130, 0.22);
   position: relative;
 }
 
@@ -1062,42 +1058,78 @@ button.tile:not(:disabled) {
   --hand-size: min(5.32cqw, 8.35cqh, 96px);
   --pick-lift: clamp(10px, calc(var(--hand-size) * 0.29), 26px);
   /* Include the width of the rotated tile and its meld source label. */
-  --side-inset: clamp(60px, min(5.25cqh + 34px, 4cqw + 36px), 90px);
-  --side-room: calc((100% - var(--river-box-w)) / 2 - var(--side-inset) - 8px);
-  --river-size: clamp(19px, min(3.45cqw, 4.35cqh - 6px), 44px);
+  --side-inset: 12cqw;
+  --side-room: calc(50% - var(--river-box-w) * .65 - var(--side-inset) - 6px);
+  --river-size: clamp(19px, min(3.04cqw, 4.8cqh - 6px), 50px);
   --river-h: calc(var(--river-size) * 1.36);
   --river-box-w: calc(var(--river-size) * 6.42 + 12px);
   --river-box-h: calc((var(--river-h) + 2px) * 4 - 2px);
   --center-size: max(144px, var(--river-box-w));
-  --center-y: 48.5%;
-  --river-gap: clamp(10px, 1.35cqh, 16px);
+  --center-y: 48%;
+  --river-gap: max(12px, var(--river-size) * .65);
+  --camera: perspective(155cqh) rotateX(44deg);
+  --rail-width: 86%;
+  --rail-top: -58%;
+  --rail-height: 110%;
   width: 100%;
   height: 100%;
   position: relative;
-  border-radius: 8px;
-  border: 1px solid rgba(251, 201, 121, 0.67);
   background:
-    linear-gradient(to top, #050e20b5, transparent 21%),
-    radial-gradient(ellipse at 50% 48%, #71dcb72b, #102f4540 72%, #101a3466),
-    #16524c url("./assets/illustrations/jade-felt.webp") center / 100% 100%;
-  box-shadow: inset 0 0 110px rgba(2, 20, 26, 0.65);
-  overflow: hidden;
-  transition: box-shadow 0.25s ease;
+    linear-gradient(#08112429, #0a152d14 14%, #060e1d73 30%, #070d18ed 65%),
+    #111b2c url("./assets/illustrations/veranda.webp") right -8cqw / max(118cqw, 125cqh) auto no-repeat;
+  /* Projected corners extend off screen. Focusing a tile must not scroll the scene. */
+  overflow: clip;
 }
 
-.felt-table.riichi-flash {
-  box-shadow:
-    inset 0 0 110px rgba(2, 20, 26, 0.65),
-    inset 0 0 46px rgba(232, 74, 74, 0.55);
-}
-
-.felt-rail {
+/* Project the cloth and all four rivers about one point. Keep the HUD and
+   input controls outside the projection, including the hand's drag targets. */
+.table-surface, .table-plane {
   position: absolute;
-  inset: 4px;
-  border: 1px solid rgba(236, 203, 130, 0.25);
-  border-radius: 6px;
+  inset: 0;
+  transform-origin: 50% var(--center-y);
+  transform: var(--camera);
   pointer-events: none;
 }
+.table-plane {
+  z-index: 1;
+  transform-style: preserve-3d;
+}
+.table-plane :is(.table-center, .tile) { pointer-events: auto; }
+.felt-rail {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--center-y) + var(--rail-top));
+  width: var(--rail-width);
+  height: var(--rail-height);
+  transform: translateX(-50%);
+  border-radius: 3.5cqmin;
+  border: 2px solid #cba975;
+  background:
+    radial-gradient(ellipse, #74e7bd24 10%, #0b31443d 60%, #041e2aad),
+    #16524c url("./assets/illustrations/jade-felt.webp") center / 100% 100%;
+  box-shadow:
+    inset 0 0 1cqmin #011c26, inset 0 0 9cqmin #031522aa,
+    0 0 0 .55cqmin #16101b, 0 0 0 .74cqmin #855737,
+    0 0 0 3cqmin #37212a, 0 0 0 3.2cqmin #b48154,
+    0 0 0 3.6cqmin #1c121b, 0 1cqmin 4cqmin 4cqmin #010614a6;
+}
+.felt-rail::before, .felt-rail::after {
+  content: "";
+  position: absolute;
+  border-radius: inherit;
+}
+.felt-rail::before {
+  inset: -3cqmin;
+  border: 2.3cqmin solid transparent;
+  background: linear-gradient(140deg, #885451, #291925 17%, #71403b 66%, #160f1d) border-box;
+  mask: linear-gradient(#fff 0 0) padding-box exclude, linear-gradient(#fff 0 0);
+}
+.felt-rail::after {
+  inset: 1.4cqmin;
+  border: 1px solid #eacb8859;
+  transition: box-shadow .25s ease;
+}
+.riichi-flash .felt-rail::after { box-shadow: inset 0 0 46px #e84a4a8c; }
 
 /* Top-Left Round & Dora HUD */
 
@@ -1406,12 +1438,12 @@ button.tile:not(:disabled) {
   margin-bottom: 0;
 }
 
-/* Spectator Toolbar (Docked Below Top-Left HUD) */
+/* Spectator controls */
 
 .spectator-controls {
   position: absolute;
-  top: 160px;
-  left: 12px;
+  top: 66px;
+  right: 12px;
   z-index: 7;
   display: flex;
   align-items: center;
@@ -1473,26 +1505,62 @@ button.tile:not(:disabled) {
   transform: translateX(-50%);
 }
 
-.opponent-seat.seat-1 {
+/* Side racks share the cloth's projection but their nameplates stay upright. */
+.opponent-seat:is(.seat-1, .seat-3) {
+  --rack-offset: 36cqw;
+  --rack-y: 4cqh;
+  --direction: 1;
+  left: 50%;
   width: max-content;
-  right: 26px;
-  top: calc(var(--center-y) + 32px);
-  transform: translate(50%, -50%) rotate(-90deg);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 10px;
+  top: var(--center-y);
+  transform: translate(-50%, -50%) var(--camera)
+    translate(calc(var(--direction) * var(--rack-offset)), var(--rack-y))
+    rotate(calc(-90deg * var(--direction)));
 }
+.opponent-seat.seat-3 { --direction: -1; }
+.opponent-seat:is(.seat-1, .seat-3) .opponent-hand .back {
+  height: calc(var(--tile-size) * 1.15);
+  rotate: x 90deg;
+  transform-origin: 50% 0;
+  box-shadow: none;
+}
+.seat-2 .opponent-tiles { padding-top: 3.2cqh; }
+.seat-2 .opponent-hand .back { height: calc(var(--tile-size) * 1.1); }
 
-.opponent-seat.seat-3 {
-  width: max-content;
-  left: 26px;
-  top: calc(var(--center-y) + 32px);
-  transform: translate(-50%, -50%) rotate(90deg);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 10px;
+.opponent-seat:is(.seat-1, .seat-3),
+.opponent-seat:is(.seat-1, .seat-3) :is(.opponent-tiles, .opponent-hand, .opponent-hand-slot, .back) {
+  transform-style: preserve-3d;
+  isolation: auto;
+}
+.opponent-seat:is(.seat-1, .seat-3) .opponent-hand .tile-depth {
+  top: 97%;
+  bottom: auto;
+  transform-origin: top;
+  transform: rotateX(-90deg);
+  border-radius: 0 0 3px 3px;
+  background:
+    linear-gradient(90deg, #756d5b88, transparent 10% 90%, #493e3780),
+    linear-gradient(#2b395d, #537397 23%, #fffbe9 26%, #e9dfc6);
+}
+.opponent-seat:is(.seat-1, .seat-3) .opponent-hand:not(.revealed-hand)::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 46%;
+  border-radius: 4px;
+  background: #061e24;
+  box-shadow: 0 0 5px #010c18cc, 2px 1px 13px 4px #001b1c99;
+}
+.opponent-seat:is(.seat-1, .seat-3) .opponent-hand .tile-depth::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: calc(var(--tile-size) * 1.15);
+  transform-origin: left;
+  transform: rotateY(90deg);
+  background: linear-gradient(#1c2d50 23%, #afa890 26%, #dbd1b7);
+}
+.seat-3 .opponent-hand .tile-depth::before {
+  margin-left: 100%;
 }
 
 .seat-info,
@@ -1708,27 +1776,35 @@ b.score-behind {
 .seat-2 .melds {
   order: -1;
 }
+.seat-2 :is(.meld, .revealed-hand) .tile-face { rotate: 180deg; }
 
 .opponent-hand {
   display: flex;
   gap: 2px;
   position: relative;
-  --draw-gap: clamp(8px, 1.3cqw, 22px);
+  --draw-gap: clamp(6px, .75cqw, 14px);
+  --rack-tile: clamp(19px, min(2.9cqw, 3.85cqh), 44px);
   --close-gap: calc(-100% - 2px);
 }
 
-/* The top hand faces down, the side hands are already rotated toward the felt. */
+/* The opposite player draws to the left in the viewer’s coordinates. */
 .seat-2 .opponent-hand {
   flex-direction: row-reverse;
-  --draw-gap: clamp(-22px, -1.3cqw, -8px);
+  --draw-gap: clamp(-14px, -.75cqw, -6px);
   --close-gap: calc(100% + 2px);
 }
 .opponent-hand .tile {
-  --tile-size: clamp(19px, min(2.9cqw, 3.85cqh), 44px);
+  --tile-size: var(--rack-tile);
 }
 /* Leave room for a draw before the open sets, on the player's right. */
-.opponent-hand:has(+ .melds) { margin-right: clamp(26px, 4cqw, 55px); }
-.seat-2 .opponent-hand:has(+ .melds) { margin: 0 0 0 clamp(26px, 4cqw, 55px); }
+.opponent-hand:has(+ .melds) {
+  margin-right: calc(var(--rack-tile) + var(--draw-gap) + 3px);
+}
+/* The standing backs project toward the right player's last open set. */
+.felt-table:not([data-tiles]) .seat-1 .opponent-hand:has(+ .melds) {
+  margin-right: calc(2 * var(--rack-tile) + var(--draw-gap) + 3px);
+}
+.seat-2 .opponent-hand:has(+ .melds) { margin: 0 0 0 calc(var(--rack-tile) - var(--draw-gap) + 3px); }
 .opponent-hand-slot { display: inline-flex; }
 .opponent-hand-slot.extra-slot {
   position: absolute;
@@ -1757,6 +1833,33 @@ b.score-behind {
   94%, 100% { transform: translateX(var(--close-gap)); }
 }
 
+/* Deal four at a time, then the last single. No pointer targets move. */
+.felt-table[data-dealing="true"] .opponent-hand-slot {
+  --batch: 0;
+  animation: rack-deal 220ms ease-out backwards;
+  animation-delay: calc(var(--batch) * 180ms);
+}
+.felt-table[data-dealing="true"] .opponent-hand-slot:nth-child(n+5) { --batch: 1; }
+.felt-table[data-dealing="true"] .opponent-hand-slot:nth-child(n+9) { --batch: 2; }
+.felt-table[data-dealing="true"] .opponent-hand-slot:nth-child(n+13) { --batch: 3; }
+@keyframes rack-deal {
+  from { opacity: 0; translate: 0 var(--draw-from, -95%); }
+  to { opacity: 1; translate: 0 0; }
+}
+
+/* Separate the draw, the throw and the pause to read the discard. */
+.opponent-hand-slot.drawing {
+  animation: rack-draw var(--discard-time) ease-out both;
+}
+.opponent-hand-slot.drawing.closing-gap {
+  animation: rack-draw var(--discard-time) ease-out both, close-hand var(--discard-time) ease-in-out both;
+}
+.seat-2 .opponent-hand-slot { --draw-from: 90%; }
+@keyframes rack-draw {
+  0% { translate: 0 var(--draw-from, -90%); }
+  18%, 100% { translate: 0 0; }
+}
+
 .melds {
   display: flex;
   justify-content: center;
@@ -1769,9 +1872,37 @@ b.score-behind {
   align-items: flex-end;
   gap: 2px;
   position: relative;
-  animation: tile-draw-in 0.25s ease-out both;
+  /* Let the opacity animation release its flattening layer after the deal. */
+  animation: tile-draw-in 0.25s ease-out backwards;
 }
 
+.felt-table[data-tiles] .meld:not(.is-calling) { animation: none; }
+.felt-table .meld.is-calling { animation: claim-set var(--discard-time) linear backwards; }
+.felt-table .meld.is-calling[data-added-index] { animation-name: upgrade-set; }
+@keyframes upgrade-set {
+  0% { outline-color: var(--gold); }
+  100% { outline-color: transparent; }
+}
+@keyframes claim-set {
+  0%, 10% { opacity: 0; }
+  45%, 100% { opacity: 1; }
+}
+.felt-table:has(.replay-draw) .river-0 > .arriving {
+  animation: drawn-discard var(--discard-time) linear backwards;
+}
+@keyframes drawn-discard {
+  0%, 62% { opacity: 0; }
+  74%, 100% { opacity: 1; }
+}
+.replay-draw { animation: release-draw var(--discard-time) ease-in both; pointer-events: none; }
+@keyframes release-draw {
+  0%, 46% { opacity: 1; }
+  70%, 100% { opacity: 0; }
+}
+.felt-table:not([data-tiles]) .replay-draw .tile {
+  animation: release-tile calc(var(--discard-time) * .8) ease-in-out calc(var(--discard-time) * .3) both;
+  --lift: -65%;
+}
 .meld .tile.sideways {
   transform: translateY(calc(var(--tile-size) * 0.18)) rotate(-90deg);
   transform-origin: center center;
@@ -1801,11 +1932,11 @@ b.score-behind {
 .opponent-seat.seat-1 .meld-source,
 .opponent-seat.seat-3 .meld-source {
   top: auto;
-  bottom: calc(100% + 3px);
+  bottom: calc(100% + 1cqh);
 }
 
 .opponent-seat .meld-source {
-  top: calc(100% + 4px);
+  top: calc(100% + min(1.6cqh, 16px));
   bottom: auto;
 }
 
@@ -1831,8 +1962,8 @@ b.score-behind {
   align-items: center;
   grid-template: "face name points" auto "face detail detail" auto / auto minmax(0, 1fr) auto;
   gap: 1px 8px;
-  top: max(157px, 19%);
-  width: min(var(--side-room), clamp(276px, 21cqw, 326px));
+  top: max(157px, 18%);
+  width: clamp(235px, 18.2cqw, 310px);
   z-index: 3;
   padding: 5px 9px;
   border: 1px solid;
@@ -1840,7 +1971,7 @@ b.score-behind {
   color: #dbe6de;
   white-space: nowrap;
 }
-.spectator-table .compact-seat-score { top: max(215px, 25%); }
+
 .compact-portrait { grid-area: face; }
 .compact-name {
   grid-area: name;
@@ -1868,9 +1999,9 @@ b.score-behind {
 }
 .compact-detail :is(.dealer-label, .riichi-badge) { padding: 0 5px; font-size: 13px; }
 .compact-thinking { color: var(--gold-bright); font-size: 14px; }
-.score-3 { left: var(--side-inset); }
+.score-3 { left: 12px; }
 .score-1 {
-  right: var(--side-inset);
+  right: 12px;
   grid-template: "points name face" auto "detail detail face" auto / auto minmax(0, 1fr) auto;
   text-align: right;
 }
@@ -1919,20 +2050,19 @@ b.score-behind {
   width: var(--center-size);
   height: var(--center-size);
   padding: 16px;
-  border: 1.5px solid rgba(236, 203, 130, 0.45);
+  border: 2px solid #c19859;
   border-radius: 14px;
   color: #e6ecd8;
   text-align: center;
   display: grid;
   place-items: center;
   background:
-    radial-gradient(circle at center, transparent 47%, #d9c18830 48%, transparent 49%),
-    radial-gradient(circle, #28505b, #111d31 73%);
-  border-color: #e7c381;
+    radial-gradient(circle, transparent 45%, #eccb8266 45.5%, transparent 47% 49%, #e5b96e55 49.4%, transparent 50%),
+    radial-gradient(circle, #25545a 5%, #162a39 49%, #0d1628 80%);
   box-shadow:
     var(--inlay),
     inset 0 0 24px rgba(0, 0, 0, 0.55),
-    0 14px 32px rgba(0, 0, 0, 0.62);
+    0 3px 0 #1a1821, 0 5px 0 #745a3a, 0 8px 12px #061413b8;
   z-index: 2;
   cursor: pointer;
 }
@@ -1987,6 +2117,18 @@ b.score-behind {
   box-shadow: inset 0 0 0 1px #eccb8299, 0 0 8px #eccb8244;
 }
 
+.center-edge.is-turn::after {
+  content: "";
+  position: absolute;
+  top: calc(100% + 2.5cqw);
+  left: 10%;
+  width: 80%;
+  height: max(2px, 1.3cqw);
+  border-radius: 50%;
+  background: #fff6b8;
+  box-shadow: 0 0 4px #ffcd5d, 0 0 10px #ffa521;
+}
+.center-edge.pos-2::after { top: auto; bottom: calc(100% + 2.5cqw); }
 .center-edge.is-riichi .center-points {
   color: #ffb2a8;
 }
@@ -2131,7 +2273,6 @@ b.score-behind {
 
 .river .tile {
   --tile-size: var(--river-size);
-  box-shadow: 0 1px #c7bfab, 0 2px #a49c88, 0 3px 5px #00171472;
 }
 
 .river-0 {
@@ -2179,12 +2320,12 @@ b.score-behind {
   transform: rotate(90deg) translateX(calc((var(--river-h) - var(--river-size)) * -0.36));
 }
 
-.river .called {
-  opacity: 0.24;
-}
+/* Opacity on an ancestor would flatten the ghost tile's side walls. */
+.river .called .tile { background: transparent; }
+.river .called :is(.tile-body, .tile-face) { opacity: .28; }
 
 .river .is-new-tile:not(.sideways) .tile {
-  animation: river-tile-drop 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: river-tile-drop 0.24s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes river-tile-drop {
@@ -2192,11 +2333,13 @@ b.score-behind {
   to { opacity: 1; transform: none; }
 }
 .river > .arriving {
-  animation: settle-discard var(--discard-time) ease-out both;
+  animation: settle-discard var(--discard-time) ease-out backwards;
 }
 @keyframes settle-discard {
-  0%, 40% { opacity: 0; transform: translateY(65%) scale(1.18); }
-  52% { opacity: 1; transform: translateY(-3%) scale(1.04); }
+  0%, 40% { opacity: 0; transform: translateY(70%) translateZ(var(--river-size)) rotateX(38deg); }
+  47% { opacity: 1; transform: translateY(18%) translateZ(calc(var(--river-size) * .6)) rotateX(16deg); }
+  52% { opacity: 1; transform: none; }
+  55% { transform: translateZ(calc(var(--river-size) * .08)) rotateX(-4deg); }
   59%, 100% { opacity: 1; transform: none; }
 }
 
@@ -2270,7 +2413,7 @@ b.score-behind {
 
 .self-seat {
   position: absolute;
-  bottom: 12px;
+  bottom: 17px;
   left: 50%;
   transform: translateX(-50%);
   width: fit-content;
@@ -2361,6 +2504,7 @@ b.score-behind {
   justify-content: flex-end;
 }
 
+.self-melds .meld-source { bottom: calc(100% + min(1.4cqh, 14px)); }
 .self-melds .melds .tile {
   --tile-size: min(2.45cqw, 4.3cqh, 44px);
 }
@@ -2452,6 +2596,7 @@ b.score-behind {
 .self-hand .drawn-tile {
   position: relative;
 }
+.self-hand[data-open="true"] .drawn-tile::before { display: none; }
 .self-hand .drawn-tile::before {
   content: "";
   position: absolute;
@@ -2469,6 +2614,177 @@ b.score-behind {
   display: inline-flex;
   margin-left: 14px;
   vertical-align: middle;
+}
+
+/* The open tiles have a ceramic lip over a blue resin base. Counter-rotate
+   the edge with each seat so the exposed wall always faces the viewer. */
+.tile-depth { display: none; pointer-events: none; transform-style: preserve-3d; }
+.river, .river > span, .river .tile, .melds, .melds .meld, .melds .tile {
+  transform-style: preserve-3d;
+}
+:is(.seat-2, .self-melds) .melds { transform: perspective(120cqh) rotateX(28deg); }
+.river-0, .seat-2, .self-melds { --yaw: 0deg; }
+.river-1, .seat-1 { --yaw: 90deg; }
+.river-2 { --yaw: 180deg; }
+.river-3, .seat-3 { --yaw: -90deg; }
+:is(.river, .melds) .tile {
+  --turn: var(--yaw);
+  isolation: auto;
+  box-shadow: none;
+}
+.river .sideways .tile { --turn: calc(var(--yaw) - 90deg); }
+.melds .tile.sideways { --turn: calc(var(--yaw) + 90deg); }
+:is(.river, .melds) .tile-depth {
+  --face-w: var(--tile-size);
+  --face-h: calc(var(--tile-size) * 1.36);
+  --ceramic: linear-gradient(#e5dfc7, #ada591 66%, #5a616d 68%, #293851 75%, #141f36);
+  display: block;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--face-w);
+  height: var(--depth);
+  transform-origin: top;
+  transform: translateX(-50%) rotate(var(--turn)) translateY(calc(var(--face-h) * .49)) rotateX(-90deg);
+  border-radius: 0 0 3px 3px;
+  background:
+    linear-gradient(90deg, #65594b66, transparent 10% 90%, #322a225c),
+    var(--ceramic);
+}
+:is(.river-1, .river-3) > :not(.sideways) .tile-depth,
+:is(.river-0, .river-2) .sideways .tile-depth,
+:is(.seat-1, .seat-3) .meld .tile:not(.sideways) .tile-depth,
+:is(.seat-2, .self-melds) .meld .sideways .tile-depth {
+  --face-w: calc(var(--tile-size) * 1.36);
+  --face-h: var(--tile-size);
+}
+:is(.river, .melds) .tile-depth::before, :is(.river, .melds) .tile-depth::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: var(--face-h);
+  transform-origin: left;
+  transform: rotateY(90deg);
+  background: linear-gradient(#1819323d, #1819323d), var(--ceramic);
+  border-radius: 0 0 3px 3px;
+}
+:is(.river, .melds) .tile-depth::after { left: 100%; }
+:is(.river, .melds) .tile::before {
+  content: "";
+  position: absolute;
+  inset: 2%;
+  border-radius: inherit;
+  pointer-events: none;
+  transform: translateZ(calc(-1 * var(--depth)));
+  background: #192436;
+  box-shadow: 0 0 3px #000c17eb, 1px 3px 7px #001518a6;
+}
+.river .called .tile-depth {
+  --ceramic: linear-gradient(#e5dfc747, #ada59147 66%, #29385147 70%, #141f3647);
+}
+.river .called .tile::before { opacity: .22; }
+:is(.river, .melds) .matching-tile .tile-depth {
+  --ceramic: linear-gradient(#adfff6, #3fcab7 65%, #048285 68%, #24dfd5);
+}
+:is(.river, .melds) .matching-tile::before {
+  box-shadow: 0 0 0 2px #36e7e4, 0 1px 12px 2px #38f5ed96;
+}
+
+/* The upper face of each standing tile slopes back from its printed face.
+   The player's button stays vertical so lifting and dragging follow the pointer. */
+.self-hand, .seat-2 .opponent-hand {
+  perspective: max(105cqw, 120cqh);
+  perspective-origin: 50% 50%;
+}
+.self-hand .drawn-tile, .seat-2 .opponent-hand-slot,
+:is(.self-hand, .seat-2 .opponent-hand) .tile {
+  transform-style: preserve-3d;
+  isolation: auto;
+}
+:is(.self-hand, .opponent-hand) .tile-depth {
+  position: absolute;
+  display: block;
+  left: 0;
+  right: 0;
+  bottom: 96%;
+  height: var(--depth);
+  transform-origin: bottom;
+  transform: rotateX(63deg);
+  background:
+    linear-gradient(90deg, #76695273, transparent 10% 90%, #72644c7a),
+    linear-gradient(#182541, #395179 25%, #e9e1c8 28%, #fffcf0 85%, #fff);
+  border-radius: calc(var(--tile-size) * .11) calc(var(--tile-size) * .11) 0 0;
+}
+.opponent-hand .tile-depth {
+  background:
+    linear-gradient(90deg, #756d5b88, transparent 10% 90%, #493e3780),
+    linear-gradient(#dad0b4, #faf3da 66%, #5d7b9d 69%, #2c3d61);
+}
+.revealed-hand .tile .tile-depth { display: none; }
+.self-hand .tile {
+  box-shadow: 0 2px #b5ad98, 0 5px #877b68, 0 10px 14px #000a;
+}
+.self-hand .tile-body {
+  border: 1px solid #fffef6;
+  box-shadow: 0 1px 2px #6b5b4599;
+}
+/* Reflect the same strip of light across rotated sets, underneath the ink. */
+.felt-table:not([data-tiles]) :is(.self-hand, .revealed-hand, .river, .melds)
+  .tile:not(.back, .dora, .aka, .matching-tile, .consume-highlight, .selected, .dragging,
+            .called > *, .last-discard > *, .response-tile > *) {
+  & :is(.tile-face, .tile-tenpai-dot) { z-index: 1; }
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(calc(190deg + var(--turn, var(--yaw, 0deg))),
+      transparent 10%, #fff8 17%, transparent 24%, white 30% 33%, transparent 40%, #35445629);
+    box-shadow: inset 1px 1px 1px white, inset -1px 0 2px #fff9;
+  }
+}
+.self-hand .tile-face { top: 7%; }
+:is(.self-hand, .seat-2 .opponent-hand) .tile-depth::before,
+:is(.self-hand, .seat-2 .opponent-hand) .tile-depth::after {
+  content: "";
+  position: absolute;
+  height: 100%;
+  width: calc(var(--tile-size) * 1.3);
+  transform-origin: left;
+  transform: rotateY(90deg);
+  background: linear-gradient(#172743 23%, #c8bd9e 26%, #e4ddc6);
+}
+.seat-2 .opponent-hand .tile-depth::before,
+.seat-2 .opponent-hand .tile-depth::after {
+  width: calc(var(--tile-size) * 1.05);
+  background: linear-gradient(#c8bd9e, #e4ddc6 66%, #172743 69%);
+}
+:is(.self-hand, .seat-2 .opponent-hand) .tile-depth::after { left: 100%; }
+.self-hand .tile:is(.matching-tile, .selected, .consume-highlight) .tile-depth {
+  background: linear-gradient(#008895, #2cb4b3 25%, #a6fff8 28%, #e0fffa);
+  box-shadow: 0 0 0 2px #46fff2, 0 0 12px #29fff59e;
+}
+.self-hand .tile:is(.matching-tile, .selected, .consume-highlight) .tile-depth::before,
+.self-hand .tile:is(.matching-tile, .selected, .consume-highlight) .tile-depth::after {
+  background: linear-gradient(#096679 24%, #62d3c1 26%, #80f1e3);
+}
+.self-hand .tile:is(.matching-tile, .selected, .consume-highlight) .tile-body {
+  border-color: #d2fffc;
+  box-shadow: 0 3px #6bf4eb, 0 5px #11998d, 0 7px 8px #08b4a5a8;
+}
+
+.opponent-hand .tile.back {
+  box-shadow: 0 1px #152534, 0 3px 3px #0c172c, 0 7px 9px #02111699;
+  background: #152238;
+}
+.opponent-hand .tile.back .tile-body { display: none; }
+.opponent-hand .tile.back::after {
+  inset: 0;
+  background:
+    radial-gradient(circle, #efd8a6 0 6%, transparent 8% 14%, #e2bf7d 15% 17%, transparent 18%),
+    linear-gradient(145deg, #526e94, #2e4269 50%, #141e39);
+  box-shadow: inset 0 1px 1px #bacbe0, inset 0 0 0 1px #152544, inset 0 -2px 4px #0810249c;
 }
 
 /* ============================================================================
@@ -2508,6 +2824,13 @@ b.score-behind {
   padding: 8px 15px;
   color: #e2f0e8;
   font-size: 17px;
+}
+
+.turn-playback { display: inline-flex; align-items: center; gap: .45em; }
+.turn-playback > span { color: var(--gold-bright); animation: name-discard var(--discard-time) both; }
+@keyframes name-discard {
+  0%, 38% { opacity: 0; }
+  54%, 100% { opacity: 1; }
 }
 
 .turn-status:has(.your-turn) {
@@ -2780,6 +3103,8 @@ b.score-behind {
   animation: call-slash 1.15s ease-out both;
 }
 
+.felt-table[data-step="deal"] .round-intro { animation-duration: var(--discard-time); }
+.felt-table[data-motion="reduced"] .action-banner { animation: none !important; }
 .action-banner.from-pos-1 { animation-name: call-slash-right; }
 .action-banner.from-pos-3 { animation-name: call-slash-left; }
 .action-banner.from-pos-2 { animation-name: call-slash-top; }
@@ -3217,9 +3542,74 @@ b.score-behind {
   inset: 0;
   width: 100%;
   border: none;
-  background: radial-gradient(ellipse at 50% var(--center-y), #060e1d77, #09122230 52%, transparent 78%);
-  animation: announcement-in .3s ease-out both;
+  background: radial-gradient(ellipse at 50% var(--center-y), #060e1d48, #09122212 52%, transparent 78%);
   font-synthesis: weight;
+}
+.table-tiles {
+  z-index: 1;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.table-tiles.table-effects { z-index: 5; }
+/* The 3D canvas consumes the same layout as the CSS fallback. The original
+   buttons, focus rings, hint dots and hit areas stay in the DOM. */
+.felt-table[data-tiles] :is(.river, .self-hand, .opponent-tiles, .self-melds) .tile {
+  background: none;
+  box-shadow: none;
+}
+.felt-table[data-tiles] :is(.river, .self-hand, .opponent-tiles, .self-melds) .tile:not(:focus-visible) {
+  outline: none;
+}
+.felt-table[data-tiles] :is(.river, .self-hand, .opponent-tiles, .self-melds) :is(.tile-body, .tile-face),
+.felt-table[data-tiles] :is(.river, .self-hand, .opponent-tiles, .self-melds) .tile::after,
+.felt-table[data-tiles] :is(.river, .melds) .tile::before,
+.felt-table[data-tiles] .opponent-hand::before { opacity: 0; }
+.felt-table[data-tiles] :is(.river, .self-hand, .opponent-tiles, .self-melds) :is(.tile-depth, .tile-dora-glint) { display: none; }
+.felt-table[data-tiles] .self-hand .tile:is(:hover, :focus-visible, .selected)::before {
+  background: transparent;
+}
+.felt-table[data-tiles] .opponent-hand .back { rotate: none; }
+.felt-table[data-tiles] :is(.revealed-hand .opponent-hand-slot, .self-hand[data-tenpai]) { animation: none; }
+.felt-table:has(.round-announcement) :is(.quick-toggles, .turn-status) { visibility: hidden; }
+/* Keep opponents' faces down while the local SVG textures decode. */
+.felt-table:has(.table-effects:not([hidden], [data-active])) .revealed-hand .tile {
+  background: linear-gradient(145deg, #526e94, #2e4269 50%, #141e39);
+}
+.felt-table:has(.table-effects:not([hidden], [data-active])) .revealed-hand .tile > *,
+.felt-table:has(.table-effects:not([hidden], [data-active])) .announcement-content {
+  opacity: 0;
+}
+.felt-table:has(.table-effects:not([hidden])) :is(.revealed-hand .opponent-hand-slot, .self-hand[data-tenpai]) {
+  animation: none;
+}
+.felt-table:has(.table-effects[data-active]) .round-announcement .announcement-content {
+  width: min(62%, 420px);
+  padding-block: 1cqh;
+  font-size: clamp(15px, 2.2cqmin, 22px);
+}
+.felt-table:has(.table-effects[data-active]) .round-announcement .announcement-content strong {
+  font-size: clamp(34px, 6.2cqmin, 66px);
+}
+.felt-table:has(.table-effects[data-active]) .round-announcement.tsumo .announcement-content {
+  animation: announcement-in .3s 1.43s both;
+}
+.felt-table:has(.table-effects[data-active]) .round-announcement.ron .announcement-content {
+  animation: announcement-in .32s .52s both;
+}
+.felt-table:has(.table-effects[data-active]) .round-announcement.draw .announcement-content {
+  width: min(78%, 590px);
+  animation: announcement-in .28s .36s both;
+}
+.felt-table:not([data-tiles]):has(.round-announcement.ron) .response-tile .tile {
+  outline-color: #ffe8ae;
+  animation: ron-impact 1.3s ease-out both;
+}
+@keyframes ron-impact {
+  0%, 100% { box-shadow: 0 0 12px #ff3e1c; }
+  20% { box-shadow: 0 0 10px 4px #ffecd0, 0 0 32px 17px #ff5124, 0 0 96px 44px #ff5d207a; }
 }
 .round-announcement.ron { --accent: #ffb89e; }
 .round-announcement.tsumo { --accent: #8cf2db; }
@@ -3288,11 +3678,10 @@ b.score-behind {
   from { opacity: 0; transform: translateY(9px) scale(.82); }
   to { opacity: 1; transform: none; }
 }
-.revealed-hand .opponent-hand-slot, .tsumo-draw .tile {
+.revealed-hand .opponent-hand-slot {
   transform-origin: 50% 95%;
   animation: open-hand .6s cubic-bezier(.24,.76,.26,1) both;
 }
-.seat-2 .revealed-hand { flex-direction: row; }
 .seat-2 .revealed-hand .opponent-hand-slot { transform-origin: 50% 5%; }
 @keyframes open-hand {
   from { transform: perspective(500px) rotateX(88deg); filter: brightness(.55); }
@@ -4717,8 +5106,6 @@ b.score-behind {
   .table-hud .round-label { font-size: 16px; }
   .table-hud .table-mode { display: none; }
   .opponent-seat.seat-2 { width: 274px; }
-  .opponent-seat.seat-1 { right: 22px; }
-  .opponent-seat.seat-3 { left: 22px; }
 }
 
 @media (max-width: 960px) {
@@ -4848,15 +5235,14 @@ b.score-behind {
   .table-tools .language-switcher select { max-width: 80px; }
   .seat-2 .seat-info { gap: 5px; padding: 4px 6px; }
   .opponent-seat.seat-2 { width: clamp(274px, 32cqw, 340px); }
-  .self-info { max-width: var(--side-room); gap: 5px; }
+  .self-info { gap: 5px; }
   .self-info b { font-size: 20px; margin-left: 0; }
-  .self-info .seat-policy { -webkit-line-clamp: 1; }
   .self-info .seat-avatar { width: 32px; height: 32px; }
   .table-hud { max-width: calc(50% - 170px); padding: 7px; gap: 4px; }
   .table-hud .round-counters, .table-hud .dora-label { font-size: 14px; }
   .table-hud .dora-tiles .tile { --tile-size: 20px; }
   .table-hud .round-label { font-size: 20px; }
-  .spectator-controls { top: 128px; max-width: var(--side-room); flex-wrap: wrap; }
+  .spectator-controls { top: 93px; max-width: 31cqw; flex-wrap: wrap; }
   .spectator-controls select { min-width: 0; max-width: 80px; font-size: 12px; }
   .spectator-controls .table-tool { width: 28px; height: 28px; }
   .spectator-notes-button span { display: none; }
@@ -4870,7 +5256,6 @@ b.score-behind {
   .compact-seat-score :is(.riichi-badge, .dealer-label) { font-size: 12px; padding: 1px 5px; }
   .quick-toggle { padding: 6px; font-size: 14px; }
   .quick-toggles { gap: 4px; }
-  .spectator-table .compact-seat-score { top: max(183px, 22%); }
   .compact-seat-score .seat-avatar { width: 36px; height: 36px; }
   .compact-seat-score b { font-size: 19px; }
   .compact-name { font-size: 15px; }
@@ -4882,26 +5267,41 @@ b.score-behind {
   .response-hint { display: none; }
 }
 @container (min-width: 700px) and (min-height: 600px) {
+  .opponent-seat:is(.seat-1, .seat-3) .opponent-hand { --rack-tile: min(2.65cqw, 3.65cqh, 44px); }
+  .opponent-seat:is(.seat-1, .seat-3) .melds .tile { --tile-size: min(2.4cqw, 2.95cqh, 39px); }
   .seat-2 .seat-info .seat-policy { -webkit-line-clamp: 1; }
-  .seat-2 .seat-info { height: clamp(46px, 6.3cqh, 62px); }
-  .opponent-seat.seat-1 { right: clamp(23px, 3.1cqh, 35px); }
-  .opponent-seat.seat-3 { left: clamp(23px, 3.1cqh, 35px); }
-  .self-info { max-height: 64px; }
+  .seat-2 .seat-info { height: clamp(46px, 7cqh, 74px); }
+  .seat-2 .opponent-tiles { padding-top: max(0px, 16cqh - 15px - clamp(46px, 7cqh, 74px)); }
+  .compact-seat-score .seat-avatar, .seat-2 .seat-avatar {
+    width: clamp(36px, 5.8cqh, 62px);
+    height: clamp(36px, 5.8cqh, 62px);
+  }
+  .self-info { max-height: 64px; max-width: var(--side-room); }
+  .self-info:has(.tenpai-badge, .riichi-badge) { padding-inline: 7px; gap: 5px; }
+  .self-info:has(.tenpai-badge):has(.riichi-badge) .dealer-label { display: none; }
+  .self-info .seat-policy { -webkit-line-clamp: 1; }
   .self-hand { gap: clamp(2px, 0.26cqw, 5px); }
 }
 @container (max-height: 755px) and (min-height: 600px) {
   .center-round-mini { display: none; }
   .table-hud { gap: 4px; padding-block: 7px; }
-  .spectator-controls { top: 132px; }
-  .spectator-table .compact-seat-score { top: 184px; }
+  .compact-seat-score { top: 120px; padding: 3px 6px; }
+  .opponent-seat:is(.seat-1, .seat-3) .meld-source { font-size: 11px; bottom: calc(100% + 8px); }
+  .compact-seat-score .seat-avatar { width: 34px; height: 34px; }
+  .compact-seat-score b { font-size: 17px; }
+  .compact-seat-score .seat-policy { font-size: 13px; }
+  .table-hud .round-label { font-size: 18px; }
+  .table-hud .dora-tiles .tile { --tile-size: 19px; }
+  .table-hud .round-counters, .table-hud .dora-label { font-size: 13px; }
 }
 
 @container (min-width: 700px) and (max-width: 980px) and (min-height: 600px) {
-  .seat-2 .opponent-hand .tile { --tile-size: min(2.55cqw, 3.85cqh); }
+  .opponent-seat:is(.seat-1, .seat-3) { --rack-offset: 38cqw; }
+  .self-info:has(.tenpai-badge, .riichi-badge) .dealer-label { display: none; }
+  .seat-2 .opponent-hand { --rack-tile: min(2.55cqw, 3.85cqh); }
   .seat-2 .melds .tile { --tile-size: min(2.1cqw, 3.45cqh); }
   .seat-2 .meld { gap: 1px; }
   .seat-2 .opponent-tiles { gap: 4px; }
-  .seat-2 .opponent-hand:has(+ .melds) { margin-left: 3.75cqw; }
 }
 @container (min-width: 700px) and (max-width: 900px) and (min-height: 600px) {
   .table-hud .round-counters { font-size: 13px; }
@@ -4910,7 +5310,7 @@ b.score-behind {
   .seat-2 .opponent-hand { --draw-gap: -7px; }
   .table-hud .dora-label { font-size: 12px; }
   .spectator-controls {
-    top: 144px;
+    right: 6px;
     gap: 2px;
     padding-inline: 3px;
     max-width: calc(50% - var(--river-box-w) / 2 - 49px);
@@ -4922,7 +5322,7 @@ b.score-behind {
   .seat-2 .seat-info .seat-avatar { width: 32px; height: 32px; }
   .seat-2 .seat-info .seat-policy, .self-info .seat-policy { font-size: 13px; }
   .seat-2 .seat-info .dealer-label, .self-info .dealer-label { display: none; }
-  .spectator-table .compact-seat-score { top: max(193px, 21%); }
+  .spectator-table .compact-seat-score { top: max(145px, 19%); }
   .compact-seat-score b { font-size: 17px; }
   .compact-name { font-size: 14px; }
   .compact-detail { gap: 3px; }
@@ -4930,19 +5330,15 @@ b.score-behind {
   .self-info .seat-wind { padding-inline: 4px; min-width: 22px; }
 }
 @container (min-width: 700px) and (min-height: 600px) {
-  .self-info, .quick-toggles, .spectator-controls { left: var(--side-inset); }
-  .table-controls { right: var(--side-inset); }
   .quick-toggles, .table-controls { max-width: var(--side-room); flex-wrap: wrap; }
-  .self-info { bottom: calc(var(--hand-size) * 1.36 + var(--pick-lift) + 22px); }
-  .quick-toggles { bottom: calc(var(--hand-size) * 1.36 + var(--pick-lift) + 94px); }
-  .table-controls { bottom: calc(var(--hand-size) * 1.36 + var(--pick-lift) + 25px); }
+  .quick-toggles { left: 14cqw; max-width: calc(var(--side-room) - 2cqw); }
+  .self-info { left: var(--side-inset); bottom: calc(var(--hand-size) * 1.59 + var(--pick-lift) + 20px); }
+  .quick-toggles { bottom: calc(var(--hand-size) * 1.59 + var(--pick-lift) + 90px); }
+  .table-controls { right: var(--side-inset); bottom: calc(var(--hand-size) * 1.59 + var(--pick-lift) + 21px); }
   /* Very wide waits (e.g. thirteen orphans) would cover the action dock. */
   .wait-preview:has(.wait-item:nth-child(5)) { bottom: calc(100% + var(--pick-lift) + 126px); }
   .action-buttons .button { padding-inline: clamp(8px, 1cqw, 18px); }
   .action-buttons .button small { display: none; }
-}
-@container (min-width: 700px) and (min-height: 600px) and (max-width: 900px) {
-  .spectator-controls { left: 41px; }
 }
 @container (min-width: 700px) and (max-height: 725px) and (min-height: 600px) {
   .opponent-seat.seat-2 { top: 7px; }
@@ -4964,21 +5360,30 @@ b.score-behind {
   .felt-table {
     container-type: inline-size;
     /* Reserve the gaps between 14 tiles, the draw separator and both focus-ring gutters. */
-    --hand-size: min(38px, calc((100cqw - 32px) / 14));
-    --river-size: min(4.38cqw, (100cqw - 103px) / 16.7, 21px);
+    --hand-size: min(38px, 4.15dvh, calc((100cqw - 32px) / 14));
+    --river-size: min(4.22cqw, (100cqw - 112px) / 16.7, 21px);
     --pick-lift: 9px;
     --river-h: calc(var(--river-size) * 1.36);
     --river-box-w: calc(var(--river-size) * 6.42 + 10px);
     --river-box-h: calc(var(--river-h) * 4 + 3px);
     --center-size: max(96px, var(--river-box-w));
     --center-y: 51%;
-    --river-gap: 8px;
-    height: max(740px, calc(100dvh - 16px));
+    --camera: perspective(190cqh) rotateX(28deg);
+    --rail-top: -54%;
+    background-position: center, 34% -65px;
+    background-size: cover, auto 68cqh;
+    --rail-width: 109%;
+    --rail-height: 102%;
+    --river-gap: 7px;
+    height: max(604px, calc(100dvh - 16px));
     border-radius: 8px;
   }
-  .spectator-table {
-    height: max(818px, calc(100dvh - 16px));
-  }
+  /* Raising the rivers for a response must not pull the cloth out from
+     under the near hand and melds. */
+  .felt-table:has(.response-context) .table-surface { --center-y: 51%; }
+  .spectator-table { --center-y: max(53%, 340px); }
+  .spectator-table .table-controls { bottom: calc(var(--hand-size) * 1.36 + 79px); }
+  .spectator-table .opponent-seat:is(.seat-1, .seat-3) { --rack-y: max(1cqh, 368px - 49cqh); }
 
   .table-hud {
     top: 6px;
@@ -5030,15 +5435,17 @@ b.score-behind {
   .spectator-notes-button span { display: none; }
 
   .opponent-seat.seat-2 { width: min(78cqw, 310px); top: 91px; }
-  .opponent-hand .tile { --tile-size: min(5.1cqw, 17px); }
-  .seat-2 .opponent-hand .tile { --tile-size: min(5.4cqw, 21px); }
+  .opponent-hand { --rack-tile: min(5.1cqw, 17px); }
+  .seat-2 .opponent-hand { --rack-tile: min(5.4cqw, 21px); }
   .opponent-seat .melds .tile { --tile-size: min(4.9cqw, 16px); }
   .spectator-table .opponent-seat.seat-2 { top: 139px; }
-  .opponent-seat.seat-1 { right: 16px; top: calc(var(--center-y) + 10px); }
-  .opponent-seat.seat-3 { left: 16px; top: calc(var(--center-y) - 4px); }
   .opponent-tiles { gap: 4px; }
+  .opponent-seat:is(.seat-1, .seat-3) { --rack-y: 1cqh; --rack-offset: 43.6cqw; }
+  .opponent-seat:is(.seat-1, .seat-3) .opponent-hand { --rack-tile: min(4.8cqw, 2.12dvh, 17px); gap: 1px; }
+  .opponent-seat:is(.seat-1, .seat-3) .melds .tile { --tile-size: min(4cqw, 1.9dvh, 14px); }
+  .seat-2 .opponent-tiles { padding-top: 4px; }
   .seat-2 .opponent-tiles:has(.melds) .tile { --tile-size: min(4.45cqw, 18px); }
-  .seat-2 .opponent-hand:has(+ .melds) { margin-left: 26px; }
+  .seat-2 .opponent-hand:has(+ .melds) { --rack-tile: min(4.45cqw, 18px); }
   .opponent-seat .meld { gap: 1px; }
 
   .seat-info { padding: 3px 6px; gap: 5px; }
@@ -5069,6 +5476,14 @@ b.score-behind {
   .compact-seat-score .riichi-badge { font-size: 11px; padding: 1px 4px; }
   .score-1 { right: 30px; }
   .score-3 { left: 30px; }
+  @media (max-height: 760px) {
+    .compact-seat-score { width: min(158px, (100cqw - var(--river-box-w)) / 2 - 42px); }
+    .score-1 { right: 38px; }
+    .score-3 { left: 38px; }
+    .spectator-table .compact-seat-score { top: 218px; }
+    .spectator-table { --center-y: max(55%, 340px); }
+    .spectator-table:has(.seat-2 .melds) .compact-seat-score { margin-top: 9px; }
+  }
 
   .table-center {
     padding: 8px;
@@ -5093,18 +5508,18 @@ b.score-behind {
     bottom: calc(var(--hand-size) * 1.36 + 24px);
     padding: 4px 8px;
     gap: 5px;
-    max-width: calc(100% - 120px);
+    max-width: calc(100% - 12px);
   }
-  .felt-table:not(:has(.self-melds)) .self-info { max-width: calc(100% - 12px); }
   .self-info b { font-size: 16px; margin-left: 0; }
   .self-info .dealer-label, .self-info .riichi-badge, .seat-2 .dealer-label, .seat-2 .riichi-badge {
     padding: 2px 4px;
     font-size: 12px;
   }
   .self-info { flex-wrap: nowrap; }
-  .self-info .tenpai-badge { position: absolute; left: 6px; bottom: calc(100% + 42px); }
-  .self-info:has(~ .self-melds) { max-width: calc(100% - 84px); }
-  .self-info:has(~ .self-melds) .dealer-label { display: none; }
+  .self-info .tenpai-badge { font-size: 12px; padding: 4px 6px; }
+  .self-info:has(.tenpai-badge) { padding-inline: 5px; gap: 4px; }
+  .self-info:has(.tenpai-badge) .dealer-label { display: none; }
+  .self-info:has(.tenpai-badge) .self-seat-identity { min-width: 30px; }
   .self-info .self-seat-identity { flex: 1 1 66px; min-width: 42px; }
   .seat-info, .self-info { row-gap: 2px; }
   .self-info .seat-wind, .seat-info .seat-wind { font-size: 12px; }
@@ -5117,8 +5532,14 @@ b.score-behind {
   }
   .quick-toggle { padding: 5px 9px; font-size: 13px; }
 
-  .self-melds { right: 6px; bottom: calc(var(--hand-size) * 1.36 + 24px); }
-  .self-melds .melds .tile { --tile-size: 16px; }
+  /* Each call frees at least three slots at the right of the hand.
+     Keep all sets beside the hand so they cannot cover the nameplate. */
+  .self-seat:has(+ .self-melds) { left: 6px; transform: none; align-items: flex-start; }
+  .self-melds { right: 6px; bottom: 14px; }
+  .self-melds .melds { gap: 4px; }
+  .self-melds .meld { gap: 1px; }
+  .self-melds .meld-source { bottom: calc(100% + 7px); font-size: 10px; }
+  .self-melds .melds .tile { --tile-size: min(4.1cqw, 22px); }
 
   .table-controls {
     bottom: calc(var(--hand-size) * 1.36 + 112px);
@@ -5132,9 +5553,23 @@ b.score-behind {
   .turn-status { font-size: 14px; padding: 6px 11px; }
   .action-buttons { gap: 5px; }
   .action-buttons .button { padding: 6px; min-width: 43px; font-size: 15px; gap: 4px; letter-spacing: 0; }
-  .table-controls:has(.response-context) { bottom: calc(var(--hand-size) * 1.36 + 106px); gap: 4px; }
+  .table-controls:has(.response-context) { gap: 4px; }
   .table-controls:has(.response-context) .action-buttons .button { min-height: 39px; }
-  .felt-table:has(.response-context) { --river-size: min(4.38cqw, (100cqw - 103px) / 16.7, clamp(13px, 3.5dvh - 13px, 21px)); }
+  .felt-table:has(.response-context) {
+    --center-y: clamp(43.5%, 90dvh - 300px, 51%);
+    --river-size: min(4.22cqw, (100cqw - 112px) / 16.7, clamp(11.5px, 3.5dvh - 13px, 21px));
+  }
+  @media (max-height: 660px) {
+    /* Make room above both side rivers while the response dock is open. */
+    .felt-table:has(.response-context) .seat-2 { top: 87px; }
+    .felt-table:has(.response-context) .compact-seat-score {
+      top: 166px;
+      margin-top: 0;
+      padding-block: 2px;
+      row-gap: 0;
+    }
+    .felt-table:has(.response-context) .seat-2 .meld:not(:hover) .meld-source { display: none; }
+  }
   .response-context { padding: 4px 10px; font-size: 14px; }
   .response-context .tile { --tile-size: 21px; }
   .response-hint, .action-buttons .button small { display: none; }
@@ -5185,9 +5620,9 @@ html[lang="en"] .opponent-seat .seat-info small { max-width: 170px; overflow: hi
 .felt-table[data-motion="reduced"] *,
 .felt-table[data-motion="reduced"] *::before,
 .felt-table[data-motion="reduced"] *::after {
-  animation-duration: 0.01ms !important;
+  animation-duration: 0s !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+  transition: none !important;
 }
 
 @media (max-width: 440px) {
@@ -5219,6 +5654,7 @@ html[lang="en"] .opponent-seat .seat-info small { max-width: 170px; overflow: hi
   .table-hud .round-counters { font-size: 10px; }
   .compact-seat-score .seat-avatar { width: 18px; height: 18px; }
   .compact-seat-score .compact-name { font-size: 11px; }
+  .compact-name .seat-divider { display: inline-block; width: 3px; font-size: 0; }
   .compact-seat-score b { font-size: 13px; }
   .seat-2 .seat-info b { font-size: 14px; }
   .action-buttons .button { font-size: 14px; padding-inline: 4px; }
@@ -5236,7 +5672,11 @@ html[lang="en"] .opponent-seat .seat-info small { max-width: 170px; overflow: hi
   .felt-table {
     --hand-size: clamp(24px, min(5.1vw, 9.75dvh), 54px);
     --pick-lift: 8px;
-    --center-y: 50%;
+    --center-y: 48%;
+    --camera: perspective(172cqh) rotateX(36deg);
+    --rail-top: -55%;
+    --rail-width: 101%;
+    --rail-height: 111%;
     --center-size: clamp(86px, 25dvh, 140px);
     --river-gap: 7px;
     --river-size: clamp(10px, calc(6dvh - 11px), 20px);
@@ -5256,11 +5696,11 @@ html[lang="en"] .opponent-seat .seat-info small { max-width: 170px; overflow: hi
   .table-tools .result-reopen { min-width: 0; }
   .result-reopen span { display: none; }
   .result-reopen svg { display: block; }
-  .spectator-controls { inset: 78px auto auto 32px; }
+  .spectator-controls { inset: 46px 6px auto auto; }
   .spectator-controls select { font-size: 10px; min-height: 26px; max-width: 70px; min-width: 0; padding: 0; }
   .opponent-seat.seat-2 { top: 4px; width: 34%; }
-  .seat-2 .opponent-tiles { flex-direction: row; align-items: flex-end; }
-  .seat-2 .opponent-hand .tile { --tile-size: min(3.8dvh, 2.18vw, 19px); }
+  .seat-2 .opponent-tiles { padding-top: 1cqh; flex-direction: row; align-items: flex-end; }
+  .seat-2 .opponent-hand { --rack-tile: min(3.8dvh, 2.18vw, 19px); }
   .seat-2 .melds { order: -1; }
   .seat-info, .self-info { padding: 2px 5px; gap: 4px; }
   .seat-info { margin-bottom: 3px; }
@@ -5273,35 +5713,34 @@ html[lang="en"] .opponent-seat .seat-info small { max-width: 170px; overflow: hi
     -webkit-line-clamp: 1;
     margin: 0;
   }
-  .opponent-hand .tile { --tile-size: min(3.8dvh, 19px); }
-  .opponent-seat .melds .tile { --tile-size: min(3.5dvh, 18px); }
-  .opponent-seat.seat-1 { right: 14px; top: 59%; }
-  .opponent-seat.seat-3 { left: 14px; top: 59%; }
+  .opponent-hand { --rack-tile: min(3.1dvh, 19px); }
+  .opponent-seat .melds .tile { --tile-size: min(2.7dvh, 18px); }
   .opponent-tiles { gap: 4px; }
   .opponent-seat .meld { gap: 1px; }
   .seat-2 .melds .tile { --tile-size: min(1.65vw, 3.5dvh, 18px); }
-  .seat-2 .opponent-hand:has(+ .melds) { margin-left: 3.5vw; }
+  .opponent-seat:is(.seat-1, .seat-3) { --rack-y: 10cqh; --rack-offset: 37.5cqw; }
+  .opponent-seat:is(.seat-1, .seat-3) .opponent-hand { gap: 1px; }
   .compact-seat-score, .spectator-table .compact-seat-score {
-    top: 34%;
-    width: min(190px, calc(50% - var(--center-size) / 2 - var(--river-box-h) - 44px));
+    top: 21%;
+    width: min(190px, 24cqw);
     gap: 1px 4px;
     padding: 4px 6px;
   }
   .compact-name, .compact-thinking { font-size: 11px; }
-  .score-1 { right: 32px; }
-  .score-3 { left: 32px; }
+  .score-1 { right: 5px; }
+  .score-3 { left: 5px; }
   .compact-seat-score b { font-size: 14px; }
   .center-round-mini { display: none; }
   .center-core { padding: 2px; }
   .remaining { font-size: 10px; }
   .remaining strong { font-size: 17px; }
-  .self-info { left: 33px; bottom: calc(var(--hand-size) * 1.36 + 24px); max-width: 34%; flex-wrap: nowrap; }
+  .self-info { left: 15cqw; bottom: calc(var(--hand-size) * 1.36 + 24px); max-width: 34%; flex-wrap: nowrap; }
   .self-info .dealer-label, .seat-info .dealer-label { display: none; }
-  .quick-toggles { left: 33px; bottom: calc(var(--hand-size) * 1.36 + 63px); gap: 4px; }
+  .quick-toggles { left: 16cqw; bottom: calc(var(--hand-size) * 1.36 + 63px); gap: 4px; }
   .quick-toggle { font-size: 11px; padding: 3px 6px; }
-  .table-controls { right: 33px; bottom: calc(var(--hand-size) * 1.36 + 20px); max-width: 36%; }
+  .table-controls { right: 15cqw; bottom: calc(var(--hand-size) * 1.36 + 20px); max-width: 36%; }
   .turn-status { font-size: 12px; padding: 4px 8px; }
-  .turn-status:has(.seen-pill) { flex-wrap: wrap; justify-content: flex-end; gap: 3px; }
+  .turn-status:has(.seen-pill) { max-width: 24cqw; flex-wrap: wrap; justify-content: flex-end; gap: 3px; }
   .table-controls .action-dock { gap: 3px; }
   .felt-table:has(.response-context) .score-1 { top: 23%; }
   .table-controls:has(.response-context) { gap: 4px; max-width: calc(50% - var(--center-size) / 2 - var(--river-box-h) - 44px); }
@@ -5322,9 +5761,9 @@ html[lang="en"] .opponent-seat .seat-info small { max-width: 170px; overflow: hi
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
-    animation-duration: 0.01ms !important;
+    animation-duration: 0s !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

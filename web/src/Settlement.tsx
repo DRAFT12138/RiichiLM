@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useI18n, type Translator } from "./i18n";
 import { useLabels } from "./labels";
 import { isDoraTile } from "./mahjong";
@@ -18,13 +18,22 @@ function handTierLabel(w: Winner, t: Translator): string | null {
   return null;
 }
 
-export function RoundAnnouncement({ result, labels, onSkip }: {
+export function RoundAnnouncement({ result, labels, onSkip, animate }: {
+  animate: boolean;
   result: RoundResult;
   labels: string[];
   onSkip: () => void;
 }) {
   const { t } = useI18n();
   const winner = result.winners[0];
+  const finish = useEffectEvent(onSkip);
+  const duration = animate && winner?.tsumo ? 3200
+    : animate && (winner || result.tenpai?.length) ? 2450
+    : result.tenpai?.length ? 2300 : 1650;
+  useEffect(() => {
+    const timer = window.setTimeout(finish, duration);
+    return () => clearTimeout(timer);
+  }, [duration]);
   const tone = !winner ? "draw" : winner.tsumo ? "tsumo" : "ron";
   return (
     <button type="button" className={`round-announcement ${tone}`} onClick={onSkip} autoFocus>
