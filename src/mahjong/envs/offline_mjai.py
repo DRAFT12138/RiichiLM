@@ -433,15 +433,23 @@ class OfflineSession:
 
     def draw_material(self):
         """Read end-of-round facts without invoking the online draw transition."""
+        from riichienv.convert import tid_to_mjai
         from .hand_rules import HandRules
         hands=self.snapshot()['hands']
         sizes=[len(hands[p])+3*len(self.env.melds[p]) for p in range(4)]
         check(all(n in (13,14) for n in sizes),'INVALID_INVENTORY','round-result standing hand sizes')
-        tenpai=[bool(HandRules.waits(self.env.hands[p],self.env.melds[p]))
-                if sizes[p]==13 and not (self.pending and self.pending['actor']==p) else None for p in range(4)]
+        waits=[]
+        for p in range(4):
+            if sizes[p]!=13 or (self.pending and self.pending['actor']==p):
+                waits.append(None)
+                continue
+            kinds=HandRules.waits(self.env.hands[p],self.env.melds[p])
+            # Waits name tile kinds, even when the first physical copy is red.
+            waits.append([base(tid_to_mjai(t*4)) for t in sorted(kinds)])
+        tenpai=[bool(w) if w is not None else None for w in waits]
         nagashi=[p for p in range(4) if self.env.nagashi_eligible[p] and self.env.discards[p]]
         if self.payment_rules is not None and self.payment_rules.policy['nagashi']=='disabled':nagashi=[]
-        return dict(hands=hands,sizes=sizes,tenpai=tenpai,nagashi=nagashi,
+        return dict(hands=hands,sizes=sizes,tenpai=tenpai,waits=waits,nagashi=nagashi,
                     abort_causes=self.env.abortive_draw_causes())
 
     def boundary_abort_causes(self,native=None):

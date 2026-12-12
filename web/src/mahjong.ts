@@ -64,6 +64,15 @@ export function countVisibleTile(table: Table, kind: string, viewer: number): nu
       if (p.drawn && normalizeTileKind(p.drawn) === kind) count++;
     }
   }
+  for (const reveal of table.result?.tenpai ?? []) {
+    if (reveal.seat === viewer) continue;
+    for (const tile of reveal.hand) {
+      if (normalizeTileKind(tile) === kind) count++;
+    }
+  }
+  for (const winner of table.result?.winners ?? []) {
+    if (winner.tsumo && winner.actor !== viewer && normalizeTileKind(winner.winning_tile) === kind) count++;
+  }
   return count;
 }
 

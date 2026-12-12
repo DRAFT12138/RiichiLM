@@ -279,6 +279,7 @@ export interface RoundResult {
   kind: string;
   reason: string | null;
   winners: Winner[];
+  tenpai?: { seat: number; hand: string[]; waits: string[] }[];
   score_delta: number[];
   scores: number[];
   kyotaku: number;

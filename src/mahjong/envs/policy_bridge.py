@@ -468,6 +468,13 @@ class RiichiDecisionBridge:
             winners=public_winners if group[0]['type'] == 'hora' else [],
             score_delta=list(expected['score_delta']), scores=list(session.env.scores()),
             kyotaku=session.env.riichi_sticks, game_over=outcome[0].game_over)
+        if round_result['kind'] == 'exhaustive':
+            # Only the validated tenpai seats reveal. Zero transfers can mean
+            # either all or none, so the payment amounts cannot decide this.
+            self._public_result['tenpai'] = [
+                dict(seat=p, hand=self._sorted_hand(material['hands'][p]), waits=material['waits'][p])
+                for p, ready in enumerate(material['tenpai']) if ready
+            ]
         self._status = 'round_ended'
 
     def _normalize(self, native, viewer, *, riichi=False, environment=None):
@@ -652,6 +659,9 @@ class RiichiDecisionBridge:
         self._check()
         return deepcopy(self._public_result)
 
+    def _sorted_hand(self, hand):
+        return sorted(hand, key=lambda t: self._codec.tile_key(Atom('TILE_'+t)))
+
     def public_table(self, viewer):
         """Continuous viewer-only DTO, including phases without DecisionViews."""
         self.snapshot(viewer)  # validates owner and viewer, never reads others' views
@@ -683,7 +693,7 @@ class RiichiDecisionBridge:
                 for meld in melds:
                     if meld['name'] == 'MELD_ANKAN':
                         meld['tiles'] = [meld['base_tile']] * 4
-            hand = sorted(raw['hands'][actor], key=lambda t: self._codec.tile_key(Atom('TILE_'+t))) if actor == viewer else None
+            hand = self._sorted_hand(raw['hands'][actor]) if actor == viewer else None
             drawn = None
             if actor == viewer and len(hand) % 3 == 2 and not self._session.after_call and self._session.last_draw:
                 p, tile = self._session.last_draw

@@ -90,13 +90,9 @@ async function unlock() {
   } catch { /* A browser that denies audio must still allow play. */ }
 }
 
-/** Catch the actual launch gesture, before the async table request mounts Game. */
-export function useArenaAudio(table: Table | null, inLobby: boolean) {
-  const track = !table
-    ? (inLobby ? "lobby" : null)
-    : table.state === "playing" && !table.paused ? "table" : null;
-  useEffect(() => { nextBar.table = 0; }, [table?.table_id]);
+function useMusic(track: MusicScene | null) {
   useEffect(() => {
+    if (!track) return;
     scene = track;
     syncMixer();
     return () => {
@@ -104,7 +100,12 @@ export function useArenaAudio(table: Table | null, inLobby: boolean) {
       syncMixer();
     };
   }, [track]);
+}
 
+/** Catch the actual launch gesture, before the async table request mounts Game. */
+export function useArenaAudio(table: Table | null, inLobby: boolean) {
+  useMusic(!table && inLobby ? "lobby" : null);
+  useEffect(() => { nextBar.table = 0; }, [table?.table_id]);
   useEffect(() => {
     window.addEventListener("pointerdown", unlock);
     window.addEventListener("keydown", unlock);
@@ -131,6 +132,7 @@ const cues = {
   chi: [587, 740, 880], pon: [440, 440, 659], kan: [294, 370, 440, 587],
   riichi: [740, 880, 1109, 1479], start: [294, 440, 587, 740],
   ron: [440, 587, 740, 1109], tsumo: [587, 740, 880, 1175, 1480],
+  yaku: [880], count: [440, 587, 740, 880], settle: [587, 1175],
   draw: [440, 370, 294], final: [294, 440, 587, 740, 880, 1175],
 };
 type Cue = keyof typeof cues;
@@ -162,7 +164,8 @@ export function playCue(cue: Cue, delay = 0) {
   const ending = cue === "tsumo" || cue === "ron" || cue === "final";
   const step = contact ? 0.011 : cue === "riichi" ? 0.055 : 0.085;
   const duration = contact ? 0.061 : ending ? 0.68 : 0.29;
-  const amplitude = cue === "tile" ? 0.31 : contact ? 0.1 : 0.15;
+  const soft = cue === "yaku" || cue === "count" || cue === "settle";
+  const amplitude = soft ? 0.065 : cue === "tile" ? 0.31 : contact ? 0.1 : 0.15;
   cues[cue].forEach((frequency, i) => {
     const oscillator = ctx.createOscillator(), gain = ctx.createGain();
     const time = ctx.currentTime + delay + i * step;
@@ -252,6 +255,8 @@ export function SoundControl() {
 }
 
 export function useTableSound(table: Table, replaying: boolean, impactDelay: number) {
+  // The worker can finish several turns ahead of the displayed table.
+  useMusic(table.state === "playing" && !table.paused ? "table" : null);
   const previous = useRef<Table | null>(null);
   const settled = useRef<Table | null>(null);
   const pressure = !!table.players?.some(p => p.riichi);

@@ -59,7 +59,10 @@ Choose a single round, an East-only game or a hanchan. The lobby, model library,
 
 ![RiichiLM AI spectator table](assets/screenshots/spectator-en.png)
 
-Pause the game, step through a turn or switch seats to see what each player knew. Both screenshots show random opponents.
+Pause a four-AI game, advance one turn or switch seats to see the hand from another player's perspective. Both screenshots use random policies.
+
+- **During play**, hover over a tile in your hand, even on another player's turn. Matching visible tiles light up and a counter shows how many you can see. Hover over a discard marked with a gold dot to preview the waits and remaining copies.
+- **At the end of a round**, watch the last discards land before the table shows who won and which tile decided the hand. On an exhaustive draw, players in tenpai reveal their hands and waits. The results show yaku and point changes in sequence. Press `M` for sound or choose **View table** to inspect the final position.
 
 ## Train with your own inputs
 

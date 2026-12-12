@@ -192,6 +192,7 @@ def test_single_stops_on_first_result_without_finalizing_or_distributing_pool(
     assert not t.bridge._session.finalized
     result = t.bridge.round_result()
     assert result["kind"] == ("win" if kind == "A_TSUMO_WIN" else "abort")
+    assert "tenpai" not in result
     assert all(p["hand"] is None for p in t.bridge.public_table(0)["players"][1:])
 
 

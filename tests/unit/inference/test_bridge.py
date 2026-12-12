@@ -446,10 +446,31 @@ def test_old_transition_duplicate_is_idempotent_after_later_publication():
         b._ingest_transition(replace(original,after_phase='conflicting old transition'))
 
 
+def test_exhaustive_draw_only_reveals_verified_ready_hands_at_settlement():
+    ready = ['1m','2m','3m','4m','5mr','6m','3p','4p','6s','7s','8s','E','E']
+    noten = ['1m','3m','5m','7m','9m','1p','3p','7p','9p','1s','3s','9s','C']
+    b = rig({0: noten, 1: noten, 2: ready, 3: noten}, drawn='6p', draws=['6p']*3)
+    initial = b.public_table(0)
+    assert initial['result'] is None and initial['players'][2]['hand'] is None
+    while b.round_result() is None:
+        if b.is_response_window():
+            respond(b)
+        else:
+            v = b.snapshot(b._native.current_player)
+            move = next(m for m in v.legal_moves if m.action.kind == 'A_DISCARD'
+                        and m.action.args[1].name == 'TSUMOGIRI')
+            b.apply(select(b, v, move))
+    table = b.public_table(0)
+    assert all(p['hand'] is None for p in table['players'][1:])
+    assert table['result']['tenpai'] == [dict(seat=2, hand=ready, waits=['2p','5p'])]
+    assert b.next_round().status == 'advanced'
+    assert b.public_table(0)['result'] is None
+
+
 def test_exhaustive_draw_four_tenpai_after_riichi_settlement_conserves_points():
     from riichienv import Phase
-    # All 4 seats hold the same 13-tile tanki tenpai on 9s, exhausting all 4 copies of 9s
-    # so no seat can ever tsumo or ron while tsumogiri-discarding through the entire wall.
+    # All four seats wait on 6s and 9s. Even with no copies left in the wall
+    # both waits are valid because each player holds just one copy of each.
     tenpai_non_red = ['2m','3m','4m','5m','6m','7m','2p','3p','4p','6s','7s','8s','9s']
     tenpai_with_red = ['2m','3m','4m','5mr','6m','7m','2p','3p','4p','6s','7s','8s','9s']
     hands = {0: tenpai_with_red, 1: tenpai_non_red, 2: tenpai_non_red, 3: tenpai_non_red}
@@ -478,6 +499,7 @@ def test_exhaustive_draw_four_tenpai_after_riichi_settlement_conserves_points():
     assert rr['kind'] == 'exhaustive'
     assert rr['reason'] == 'exhaustive_draw'
     assert rr['score_delta'] == [0, 0, 0, 0]
+    assert rr['tenpai'] == [dict(seat=p, hand=hands[p], waits=['6s','9s']) for p in range(4)]
     assert rr['scores'] == [24000, 25000, 25000, 25000]
     assert rr['kyotaku'] == 1
     assert sum(rr['scores']) + 1000 * rr['kyotaku'] == 100000
@@ -532,6 +554,7 @@ def test_nagashi_mangan_after_riichi_settlement_conserves_points():
     rr = b.round_result()
     assert rr['kind'] == 'nagashi'
     assert rr['reason'] == 'nagashimangan'
+    assert 'tenpai' not in rr
     # Pure nagashi mangan settlement (non-dealer seat 2): dealer 0 pays 4000, seats 1 & 3 pay 2000.
     # Seat 0's -1000 riichi deposit was already accounted for by reach_accepted.
     assert rr['score_delta'] == [-4000, -2000, 8000, -2000]
@@ -576,4 +599,5 @@ def test_exhaustive_draw_self_exhausted_ankan_wait_is_noten():
     assert rr['kind'] == 'exhaustive'
     assert rr['reason'] == 'exhaustive_draw'
     assert rr['score_delta'] == [0, 0, 0, 0]
+    assert rr['tenpai'] == []
     assert rr['scores'] == [25000, 25000, 25000, 25000]
