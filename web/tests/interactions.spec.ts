@@ -2236,3 +2236,26 @@ test("only tenpai seats reveal on an exhaustive draw, including an all-zero sett
   await expect(page.locator(".result-modal")).toHaveAttribute("data-animate", "false");
   await expect(page.locator(".revealed-hand, .round-announcement, .tenpai-result")).toHaveCount(0);
 });
+
+test("a failed review close keeps the error and retry action inside the results dialog", async ({ page }) => {
+  const table = snapshot([]);
+  table.state = "finished";
+  table.result = { round_id: 0, revision: 1, kind: "exhaustive", reason: "exhaustive_draw", winners: [],
+    tenpai: [], score_delta: [0, 0, 0, 0], scores: [25000, 25000, 25000, 25000], kyotaku: 0, game_over: true };
+  await openFixture(page, table);
+  const record = '{"type":"start_game","id":0}\n{"type":"end_game"}';
+  await page.route("**/api/table/mjai?*", route => route.fulfill({ json: { mjai_jsonl: record, mode: "single", finished: true } }));
+  let attempts = 0;
+  await page.route("**/api/table/close", route => ++attempts === 1
+    ? route.fulfill({ status: 503, json: { error: "close failed" } })
+    : route.fulfill({ json: { status: "closed" } }));
+  const results = page.getByRole("dialog");
+  const review = results.getByRole("button", { name: "一键复盘" });
+  await review.click();
+  await expect(results.getByRole("alert")).toContainText("close failed");
+  await expect(results.getByRole("alert")).toBeInViewport();
+  await expect(review).toBeEnabled();
+  await review.click();
+  await expect(page.locator("#review-mjai-textarea")).toHaveValue(record);
+  expect(attempts).toBe(2);
+});

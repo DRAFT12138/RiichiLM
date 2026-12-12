@@ -3652,6 +3652,13 @@ b.score-behind {
   line-height: 1.7;
 }
 
+/* A fixed modal otherwise covers errors from export, review or continuing the round. */
+.result-content .error-banner {
+  position: static;
+  margin: 14px 0;
+  font-size: 14px;
+}
+
 .result-actions {
   display: flex;
   align-items: center;

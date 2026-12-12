@@ -414,35 +414,41 @@ test("keyboard navigation keeps the selected decision in view in a long replay",
 test("finished single game shows Export MJAI and Review Match actions and transitions to review", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  // Keep interception stable during polling and the post-error table check.
+  // Only the first close fails. The retry must reach the real server.
+  let closeCalls = 0;
+  await page.route("**/api/table/close", route => ++closeCalls === 1
+    ? route.fulfill({ status: 503, json: { error: "close failed" } })
+    : route.continue());
+  await page.addInitScript(() => localStorage.setItem("riichilm.aiPace", "instant"));
   await page.goto("/");
   await expect(page.locator(".start-button")).toBeEnabled();
   await page.getByRole("button", { name: /单局练习/ }).click();
   await page.locator(".start-button").click();
   await expect(page.locator(".self-hand")).toBeVisible({ timeout: 30000 });
 
+  // Follow the actual decision windows instead of sleeping through a
+  // random number of turns and racing the end-of-round animation.
+  const results = page.locator(".result-modal");
+  const action = page.locator(".self-hand button:enabled, .pass-button:enabled").first();
   for (let i = 0; i < 180; i++) {
-    if (await page.locator(".result-modal").count()) break;
-    const tile = page.locator(".self-hand button:not(:disabled)").first();
-    const pass = page.locator("button:not(:disabled)", { hasText: /^跳过$/ }).first();
-    if (await tile.count()) {
-      await tile.click();
-    } else if (await pass.count()) {
-      await pass.click();
-    }
-    await page.waitForTimeout(450);
+    await action.or(results).first().waitFor({ state: "visible" });
+    if (await results.isVisible()) break;
+    const [response] = await Promise.all([page.waitForResponse("**/api/table/action"), action.click()]);
+    expect(response.ok()).toBeTruthy();
   }
 
-  await expect(page.locator(".result-modal")).toBeVisible();
-  await expect(page.getByRole("button", { name: "导出 MJAI" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "一键复盘" })).toBeVisible();
-
-  const reviewMatch = page.getByRole("button", { name: "一键复盘" });
-  await page.route("**/api/table/close", (route) =>
-    route.fulfill({ status: 503, json: { error: "close failed" } }), { times: 1 });
-  await reviewMatch.click();
-  await expect(page.getByRole("alert")).toContainText("close failed");
-  await expect(page.locator(".result-modal")).toBeVisible();
-  await reviewMatch.click();
+  await expect(results.getByRole("button", { name: "导出 MJAI" })).toBeVisible();
+  const reviewMatch = results.getByRole("button", { name: "一键复盘" });
+  await expect(reviewMatch).toBeEnabled();
+  const close = async () => {
+    const [response] = await Promise.all([page.waitForResponse("**/api/table/close"), reviewMatch.click()]);
+    return response.status();
+  };
+  expect(await close()).toBe(503);
+  await expect(results.getByRole("alert")).toContainText("close failed");
+  await expect(reviewMatch).toBeEnabled();
+  expect(await close()).toBe(200);
   await expect(page.locator(".review-page")).toBeVisible();
   const content = await page.locator("#review-mjai-textarea").inputValue();
   expect(content).toContain('"type":"start_game"');

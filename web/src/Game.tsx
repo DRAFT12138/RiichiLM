@@ -476,6 +476,7 @@ interface CallBanner {
 
 export function Game({
   table: snapshot,
+  notices,
   onAction,
   onContinue,
   onExit,
@@ -487,6 +488,7 @@ export function Game({
   sessionInvalid,
 }: {
   table: Table;
+  notices: React.ReactNode;
   onAction: (c: Candidate) => Promise<boolean>;
   onContinue: () => void;
   onExit: () => Promise<boolean>;
@@ -680,6 +682,7 @@ export function Game({
   const animateResult = !reduceMotion && resultView !== "reopen";
   const announcing = showResult && resultView === "announce" && !snapshot.final &&
     (snapshot.result?.kind === "win" || snapshot.result?.kind === "exhaustive");
+  const resultOpen = showResult && !announcing && !resultHidden;
   const announceMs = snapshot.result?.tenpai?.length ? 2300 : 1650;
   useEffect(() => {
     if (!announcing) return;
@@ -1284,6 +1287,7 @@ export function Game({
 
   return (
     <>
+      {!resultOpen && notices}
       {table.state === "loading" ? (
         <LoadingRoom key={table.table_id} cast={cast} spectator={table.spectator} pending={pending} onExit={onExit} />
       ) : table.state === "failed" ? (
@@ -2088,7 +2092,7 @@ export function Game({
               )}
             </div>
 
-            {showResult && !announcing && !resultHidden && (
+            {resultOpen && (
               <div className="modal-backdrop">
                 <section
                   key={`${table.round_id}-${table.state}`}
@@ -2148,6 +2152,7 @@ export function Game({
                         {t("未领取供托：{count} 根（{points} 点），保留在池中，不额外分配。", { count: table.kyotaku, points: table.kyotaku * 1000 })}
                       </p>
                     )}
+                    {notices}
                     <div className="result-actions">
                       <span>{t("结果仅展示于当前页面")}</span>
                       {(table.state === "finished" || (table.spectator && table.state === "round_result")) && (

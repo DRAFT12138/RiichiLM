@@ -345,6 +345,23 @@ export function App() {
       setReady(true);
     });
   };
+  const notices = (
+    <>
+      {error && (
+        <div className="error-banner" role="alert">
+          <span>{t(error)}</span>
+          {!ready && <button className="retry-connect" disabled={pending} onClick={reconnect}>{t("重试连接")}</button>}
+          {sessionInvalid && <button ref={refreshPageRef} className="retry-connect" onClick={() => window.location.reload()}>{t("刷新页面")}</button>}
+          {ready && !createUncertain && !sessionInvalid && <button aria-label={t("关闭提示")} onClick={() => setError("")}>
+            <X size={16} />
+          </button>}
+        </div>
+      )}
+      {table?.command_error && table.command_error !== error && (
+        <div className="error-banner" role="alert">{t(table.command_error)}</div>
+      )}
+    </>
+  );
   return (
     <div className={`app-shell ${table ? "in-game" : ""}`}>
       <div className="main-wrap">
@@ -430,22 +447,11 @@ export function App() {
           </header>
         )}
         <main className={table ? "game-content" : "setup-content"}>
-          {error && (
-            <div className="error-banner" role="alert">
-              <span>{t(error)}</span>
-              {!ready && <button className="retry-connect" disabled={pending} onClick={reconnect}>{t("重试连接")}</button>}
-              {sessionInvalid && <button ref={refreshPageRef} className="retry-connect" onClick={() => window.location.reload()}>{t("刷新页面")}</button>}
-              {ready && !createUncertain && !sessionInvalid && <button aria-label={t("关闭提示")} onClick={() => setError("")}>
-                <X size={16} />
-              </button>}
-            </div>
-          )}
-          {table?.command_error && table.command_error !== error && (
-            <div className="error-banner" role="alert">{t(table.command_error)}</div>
-          )}
+          {!table && notices}
           {table ? (
             <Game
               table={table}
+              notices={notices}
               pending={pending || sessionInvalid}
               sessionInvalid={sessionInvalid}
               onAction={action}
