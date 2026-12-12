@@ -1,5 +1,5 @@
 import { ArrowLeft, Award, BarChart3, Download, FileText, RefreshCw, ShieldAlert, ShieldCheck, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import { useI18n } from "./i18n";
 import type { BenchKind, BenchRunDetail, BenchRunSummary } from "./types";
@@ -166,6 +166,35 @@ function StyleRadarSvg({ models }: { models: Record<string, any>[] }) {
   );
 }
 
+function EstimateRow({ label, value, low, high, xAt, y, width, color, digits, signed, pvalue }: {
+  label: string; value: number | null; low: number | null; high: number | null;
+  xAt: (value: number) => number; y: number; width: number; color: string;
+  digits: number; signed?: boolean; pvalue?: number | null;
+}) {
+  const { t } = useI18n();
+  const point = value === null ? t("无可用估计值") : (signed && value >= 0 ? "+" : "") + value.toFixed(digits);
+  const p = pvalue == null || value === null ? "" : ` p=${pvalue.toFixed(3)}`;
+  const interval = low !== null && high !== null
+    ? t("95% 置信区间 [{low}, {high}]", { low, high })
+    : t("95% 置信区间不可用");
+  const description = value === null ? `${label} · ${point}` : `${label} · ${point}${p} · ${interval}`;
+  return (
+    <g role="img" aria-label={description}>
+      <title>{description}</title>
+      <text x={10} y={y + 4} fill="#cfe0df" fontSize="11">{label}</text>
+      {value !== null && low !== null && high !== null && (
+        <>
+          <line x1={xAt(low)} y1={y} x2={xAt(high)} y2={y} stroke={color} strokeWidth={2.5} />
+          <line x1={xAt(low)} y1={y - 5} x2={xAt(low)} y2={y + 5} stroke={color} strokeWidth={2} />
+          <line x1={xAt(high)} y1={y - 5} x2={xAt(high)} y2={y + 5} stroke={color} strokeWidth={2} />
+        </>
+      )}
+      {value !== null && <circle cx={xAt(value)} cy={y} r={4.2} fill={color} />}
+      <text x={width - 10} y={y + 4} textAnchor="end" fill="#cfe0df" fontSize="11">{point}{p}</text>
+    </g>
+  );
+}
+
 function PairedCiForestSvg({ stats }: { stats: Record<string, any> }) {
   const { t } = useI18n();
   const rows = [
@@ -195,29 +224,17 @@ function PairedCiForestSvg({ stats }: { stats: Record<string, any> }) {
   const xAt = (v: number) => padL + ((v + maxAbs) / (2 * maxAbs)) * plotW;
 
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="bench-ci-svg" role="img" aria-label={t("95% 置信区间森林图")}>
+    <svg viewBox={`0 0 ${w} ${h}`} className="bench-ci-svg" role="group" aria-label={t("95% 置信区间森林图")}>
       <line x1={xAt(0)} y1={10} x2={xAt(0)} y2={h - 24} stroke="rgba(236,203,130,0.45)" strokeDasharray="4 4" />
       <text x={xAt(0)} y={h - 6} textAnchor="middle" fill="#eccb82" fontSize="10">0</text>
       {chartRows.map((r, idx) => {
-        const y = 26 + idx * rowH;
-        const ci = stats[r.key] || {};
-        const mean = num(ci.mean) ?? 0;
-        const lo = num(ci.ci_low) ?? mean;
-        const hi = num(ci.ci_high) ?? mean;
-        const pv = num(stats[r.pkey]);
-        const positiveGood = r.key !== "mean_rank_delta" ? mean >= 0 : mean <= 0;
-        const color = positiveGood ? "#28d18c" : "#ef6b6b";
+        const ci = stats[r.key];
+        const mean = num(ci.mean);
+        const positiveGood = mean !== null && (r.key === "mean_rank_delta" ? mean <= 0 : mean >= 0);
         return (
-          <g key={r.key}>
-            <text x={10} y={y + 4} fill="#cfe0df" fontSize="11">{r.label}</text>
-            <line x1={xAt(lo)} y1={y} x2={xAt(hi)} y2={y} stroke={color} strokeWidth={2.5} />
-            <line x1={xAt(lo)} y1={y - 5} x2={xAt(lo)} y2={y + 5} stroke={color} strokeWidth={2} />
-            <line x1={xAt(hi)} y1={y - 5} x2={xAt(hi)} y2={y + 5} stroke={color} strokeWidth={2} />
-            <circle cx={xAt(mean)} cy={y} r={4.2} fill={color} />
-            <text x={w - 10} y={y + 4} textAnchor="end" fill="#9fb2ab" fontSize="10">
-              {mean >= 0 ? "+" : ""}{mean.toFixed(3)} {pv !== null ? `p=${pv.toFixed(3)}` : ""}
-            </text>
-          </g>
+          <EstimateRow key={r.key} label={r.label} value={mean} low={num(ci.ci_low)} high={num(ci.ci_high)}
+            xAt={xAt} y={26 + idx * rowH} width={w} color={positiveGood ? "#28d18c" : "#ef6b6b"}
+            digits={3} signed pvalue={num(stats[r.pkey])} />
         );
       })}
     </svg>
@@ -226,12 +243,11 @@ function PairedCiForestSvg({ stats }: { stats: Record<string, any> }) {
 
 function LadderEloSvg({ leaderboard }: { leaderboard: Record<string, any>[] }) {
   const { t } = useI18n();
-  const rows = leaderboard.filter((r) => num(r.pl_elo) !== null);
-  if (rows.length === 0) return null;
+  if (leaderboard.length === 0) return <p className="muted">{t("无可用估计值")}</p>;
 
   let minE = 1400;
   let maxE = 1600;
-  for (const r of rows) {
+  for (const r of leaderboard) {
     for (const v of [r.pl_elo, r.pl_elo_ci_low, r.pl_elo_ci_high]) {
       const nv = num(v);
       if (nv !== null) {
@@ -242,39 +258,25 @@ function LadderEloSvg({ leaderboard }: { leaderboard: Record<string, any>[] }) {
   }
   const w = 560;
   const rowH = 34;
-  const h = Math.max(100, rows.length * rowH + 38);
+  const h = Math.max(100, leaderboard.length * rowH + 38);
   const padL = 135;
   const padR = 90;
   const plotW = w - padL - padR;
   const xAt = (v: number) => padL + ((v - minE) / Math.max(1, maxE - minE)) * plotW;
 
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="bench-elo-svg" role="img" aria-label={t("Plackett-Luce Elo 95% 置信区间图")}>
+    <svg viewBox={`0 0 ${w} ${h}`} className="bench-elo-svg" role="group" aria-label={t("Plackett-Luce Elo 95% 置信区间图")}>
       {1500 >= minE && 1500 <= maxE && (
         <>
           <line x1={xAt(1500)} y1={10} x2={xAt(1500)} y2={h - 24} stroke="rgba(236,203,130,0.45)" strokeDasharray="4 4" />
           <text x={xAt(1500)} y={h - 6} textAnchor="middle" fill="#eccb82" fontSize="10">1500</text>
         </>
       )}
-      {rows.map((r, idx) => {
-        const y = 24 + idx * rowH;
-        const elo = num(r.pl_elo) ?? 1500;
-        const lo = num(r.pl_elo_ci_low) ?? elo;
-        const hi = num(r.pl_elo_ci_high) ?? elo;
-        const color = MODEL_COLORS[idx % MODEL_COLORS.length];
-        return (
-          <g key={r.label || idx}>
-            <text x={10} y={y + 4} fill="#cfe0df" fontSize="11">{r.label}</text>
-            <line x1={xAt(lo)} y1={y} x2={xAt(hi)} y2={y} stroke={color} strokeWidth={2.5} />
-            <line x1={xAt(lo)} y1={y - 5} x2={xAt(lo)} y2={y + 5} stroke={color} strokeWidth={2} />
-            <line x1={xAt(hi)} y1={y - 5} x2={xAt(hi)} y2={y + 5} stroke={color} strokeWidth={2} />
-            <circle cx={xAt(elo)} cy={y} r={4.5} fill={color} />
-            <text x={w - 8} y={y + 4} textAnchor="end" fill="#e6f0ee" fontSize="11">
-              {elo.toFixed(1)}
-            </text>
-          </g>
-        );
-      })}
+      {leaderboard.map((r, idx) => (
+        <EstimateRow key={r.label || idx} label={r.label} value={num(r.pl_elo)}
+          low={num(r.pl_elo_ci_low)} high={num(r.pl_elo_ci_high)} xAt={xAt} y={24 + idx * rowH}
+          width={w} color={MODEL_COLORS[idx % MODEL_COLORS.length]} digits={1} />
+      ))}
     </svg>
   );
 }
@@ -622,13 +624,17 @@ function LadderSection({ report }: { report: Record<string, any> }) {
 export function Bench({ onBack }: { onBack: () => void }) {
   const { t, locale } = useI18n();
   const [runs, setRuns] = useState<BenchRunSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<string>("");
-  const [detail, setDetail] = useState<BenchRunDetail | null>(null);
+  const [preferredId, setPreferredId] = useState("");
+  const [response, setResponse] = useState<BenchRunDetail | null>(null);
+  const detailRequest = useRef(0);
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [loadingList, setLoadingList] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [showMarkdown, setShowMarkdown] = useState(false);
   const [error, setError] = useState("");
+  const filteredRuns = kindFilter === "all" ? runs : runs.filter((run) => run.kind === kindFilter);
+  const activeRun = filteredRuns.find((run) => run.run_id === preferredId) ?? filteredRuns[0];
+  const detail = activeRun && response?.run_id === activeRun.run_id ? response : null;
 
   const loadList = useCallback(async () => {
     setLoadingList(true);
@@ -636,10 +642,6 @@ export function Bench({ onBack }: { onBack: () => void }) {
     try {
       const res = await api.benchRuns();
       setRuns(res.runs || []);
-      setSelectedId((prev) => {
-        if (prev && (res.runs || []).some((r) => r.run_id === prev)) return prev;
-        return res.runs?.[0]?.run_id || "";
-      });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -652,36 +654,29 @@ export function Bench({ onBack }: { onBack: () => void }) {
   }, [loadList]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setDetail(null);
-      return;
-    }
-    let cancelled = false;
-    setLoadingDetail(true);
+    const requestId = detailRequest.current;
+    setResponse(null);
+    setLoadingDetail(Boolean(activeRun));
     setError("");
+    if (!activeRun) return;
     void api
-      .benchRun(selectedId)
+      .benchRun(activeRun.run_id)
       .then((res) => {
-        if (!cancelled) {
-          setDetail(res);
+        if (requestId === detailRequest.current) {
+          setResponse(res);
           setShowMarkdown(false);
         }
       })
       .catch((e) => {
-        if (!cancelled) setError((e as Error).message);
+        if (requestId === detailRequest.current) setError((e as Error).message);
       })
       .finally(() => {
-        if (!cancelled) setLoadingDetail(false);
+        if (requestId === detailRequest.current) setLoadingDetail(false);
       });
     return () => {
-      cancelled = true;
+      detailRequest.current++;
     };
-  }, [selectedId]);
-
-  const filteredRuns = useMemo(() => {
-    if (kindFilter === "all") return runs;
-    return runs.filter((r) => r.kind === kindFilter);
-  }, [runs, kindFilter]);
+  }, [activeRun]);
 
   const kindLabel = (k: BenchKind): string => {
     const map: Record<BenchKind, string> = {
@@ -788,8 +783,8 @@ export function Bench({ onBack }: { onBack: () => void }) {
                 <button
                   key={run.run_id}
                   type="button"
-                  className={`bench-run-card ${selectedId === run.run_id ? "is-selected" : ""}`}
-                  onClick={() => setSelectedId(run.run_id)}
+                  className={`bench-run-card ${activeRun === run ? "is-selected" : ""}`}
+                  onClick={() => setPreferredId(run.run_id)}
                 >
                   <div className="bench-run-card-top">
                     <span className={`bench-kind-pill kind-${run.kind}`}>{kindLabel(run.kind)}</span>
@@ -815,12 +810,13 @@ export function Bench({ onBack }: { onBack: () => void }) {
 
           <main className="bench-main">
             {loadingDetail && <p className="muted">{t("正在读取评估报告...")}</p>}
-            {!loadingDetail && detail && showMarkdown && detail.markdown && (
+            {detail && <h2>{detail.run_id}</h2>}
+            {detail && showMarkdown && detail.markdown && (
               <section className="panel bench-markdown-box">
                 <pre>{detail.markdown}</pre>
               </section>
             )}
-            {!loadingDetail && detail && !showMarkdown && (
+            {detail && !showMarkdown && (
               <>
                 {detail.kind === "nanikiru" && <NanikiruSection report={detail.report} />}
                 {detail.kind === "efficiency" && <EfficiencySection report={detail.report} />}

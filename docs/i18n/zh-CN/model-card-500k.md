@@ -21,7 +21,7 @@
 - **权重文件**：`riichilm-base-500k.pt`（FP32，409,112,985 字节 / 约 390 MiB，附 `riichilm-base-500k.json` 与 `SHA256SUMS.txt`）
 - **SHA-256**：`1ed015d480b90790cd843c871f8162bbaae3019a408c4a082432b7e5e24a9b86`
 - **权重许可**：**CC-BY-NC-4.0**（仓库代码保持 Apache-2.0）
-- **开源范围**：权重开源仅限本 `500K` 基座模型与计划中的 `1M` 基座模型（`riichilm-base-1m.pt`）。后续 RL 阶段产物（含 RL 策略权重及相关辅助模型）不在开源权重发布范围内，RL 训练与评估代码仍随仓库开源。
+- 已发布的权重仅限两个监督预训练基座模型，即本卡的 50 万步模型（`riichilm-base-500k.pt`）和 [100 万步模型](model-card-1m.md)（`riichilm-base-1m.pt`）。RL 训练与评估代码继续开源。
 
 ## 训练规模
 

@@ -110,10 +110,9 @@ class Session:
                 "页面已过期，请刷新",
             )
             self._stop()
-            if callable(self.on_page_reset):
-                self.on_page_reset()
-            if self.page:
-                self.retired_pages.add(self.page)
+            retired_page = self.page
+            if retired_page is not None:
+                self.retired_pages.add(retired_page)
             self.page = page_id
             self.generation += 1
             self.table = None
@@ -122,7 +121,9 @@ class Session:
             self.requests = {}
             self.retired_create_ids = set()
             self.active_create_id = None
-            return dict(page_id=page_id)
+        if retired_page is not None and self.on_page_reset is not None:
+            self.on_page_reset(retired_page)
+        return dict(page_id=page_id)
 
     def _owner(self, page_id):
         require(

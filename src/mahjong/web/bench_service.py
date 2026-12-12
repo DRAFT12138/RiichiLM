@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -27,32 +28,38 @@ def _safe_within_root(path: Path, root_resolved: Path) -> Path | None:
     return None
 
 
+def _report_float(value: str) -> float | None:
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _read_report(path: Path) -> tuple[dict[str, Any], str]:
+    obj = json.loads(path.read_text(encoding='utf-8'), parse_float=_report_float, parse_constant=_report_float)
+    schema = obj.get('schema') if isinstance(obj, dict) else None
+    kind = BENCH_SCHEMAS.get(schema) if isinstance(schema, str) else None
+    if kind is None:
+        raise ValueError(f'不支持的评估报告 schema: {schema!r}')
+    return obj, kind
+
+
 def _extract_models_and_highlights(kind: str, report: dict[str, Any]) -> tuple[list[str], bool | None, dict[str, Any]]:
     models: list[str] = []
     strength_claim: bool | None = None
     highlights: dict[str, Any] = {}
 
-    if kind == 'nanikiru':
+    if kind in ('nanikiru', 'offline', 'efficiency'):
         rows = report.get('models') or []
         models = [str((r.get('identity') or {}).get('label', '?')) for r in rows]
         if rows:
-            best = max(rows, key=lambda r: ((r.get('metrics') or {}).get('overall') or {}).get('top1') or -1.0)
-            ov = (best.get('metrics') or {}).get('overall') or {}
-            highlights = {'top1': ov.get('top1'), 'nll': ov.get('nll'), 'total_questions': report.get('total_questions')}
-    elif kind == 'efficiency':
-        rows = report.get('models') or []
-        models = [str((r.get('identity') or {}).get('label', '?')) for r in rows]
-        if rows:
-            best = max(rows, key=lambda r: ((r.get('efficiency') or {}).get('overall') or {}).get('max_ukeire_rate') or -1.0)
-            ov = (best.get('efficiency') or {}).get('overall') or {}
-            highlights = {'max_ukeire_rate': ov.get('max_ukeire_rate'), 'shanten_regression_rate': ov.get('shanten_regression_rate')}
-    elif kind == 'offline':
-        rows = report.get('models') or []
-        models = [str((r.get('identity') or {}).get('label', '?')) for r in rows]
-        if rows:
-            best = max(rows, key=lambda r: ((r.get('metrics') or {}).get('overall') or {}).get('top1') or -1.0)
-            ov = (best.get('metrics') or {}).get('overall') or {}
-            highlights = {'top1': ov.get('top1'), 'nll': ov.get('nll')}
+            if kind == 'efficiency':
+                section, score, secondary = 'efficiency', 'max_ukeire_rate', 'shanten_regression_rate'
+            else:
+                section, score, secondary = 'metrics', 'top1', 'nll'
+            overall = ((r.get(section) or {}).get('overall') or {} for r in rows)
+            best = max(overall, key=lambda ov: ov[score] if ov.get(score) is not None else -math.inf)
+            highlights = {score: best.get(score), secondary: best.get(secondary)}
+            if kind == 'nanikiru':
+                highlights['total_questions'] = report.get('total_questions')
     elif kind == 'paired':
         cand = str((report.get('candidate') or {}).get('label', 'candidate'))
         base = str((report.get('baseline') or {}).get('label', 'baseline'))
@@ -142,27 +149,24 @@ class BenchCatalog:
             report_path, md_path = _resolve_report_files(resolved_dir, root_resolved)
             if report_path is not None:
                 try:
-                    obj = json.loads(report_path.read_text(encoding='utf-8'))
-                    schema = obj.get('schema') if isinstance(obj, dict) else None
-                    kind = BENCH_SCHEMAS.get(schema) if isinstance(schema, str) else None
-                    if kind is not None:
-                        rel_id = resolved_dir.relative_to(root_resolved).as_posix()
-                        models, strength_claim, highlights = _extract_models_and_highlights(kind, obj)
-                        runs.append(
-                            dict(
-                                run_id=rel_id,
-                                kind=kind,
-                                schema=schema,
-                                title=rel_id,
-                                mtime=float(report_path.stat().st_mtime),
-                                models=models,
-                                strength_claim=strength_claim,
-                                highlights=highlights,
-                                has_markdown=md_path is not None,
-                            )
+                    obj, kind = _read_report(report_path)
+                    rel_id = resolved_dir.relative_to(root_resolved).as_posix()
+                    models, strength_claim, highlights = _extract_models_and_highlights(kind, obj)
+                    runs.append(
+                        dict(
+                            run_id=rel_id,
+                            kind=kind,
+                            schema=obj['schema'],
+                            title=rel_id,
+                            mtime=float(report_path.stat().st_mtime),
+                            models=models,
+                            strength_claim=strength_claim,
+                            highlights=highlights,
+                            has_markdown=md_path is not None,
                         )
-                except (OSError, ValueError, TypeError) as exc:
-                    errors.append(f'{resolved_dir.name}: {exc}')
+                    )
+                except (OSError, ValueError, TypeError, AttributeError) as exc:
+                    errors.append(f'{report_path.relative_to(root_resolved)}: {exc}')
 
         if depth >= max_depth:
             return
@@ -217,18 +221,14 @@ class BenchCatalog:
         if report_path is None:
             raise MahjongError('CONFIG_INVALID', f'评估目录缺少报告 JSON: {run_id}')
         try:
-            obj = json.loads(report_path.read_text(encoding='utf-8'))
+            obj, kind = _read_report(report_path)
         except (OSError, ValueError) as exc:
             raise MahjongError('CONTRACT_MISMATCH', f'读取评估报告失败: {exc}') from exc
-        schema = obj.get('schema') if isinstance(obj, dict) else None
-        kind = BENCH_SCHEMAS.get(schema) if isinstance(schema, str) else None
-        if kind is None:
-            raise MahjongError('CONTRACT_MISMATCH', f'不支持的评估报告 schema: {schema!r}')
         md_text = md_path.read_text(encoding='utf-8') if md_path is not None else None
         return dict(
             run_id=resolved_dir.relative_to(root_resolved).as_posix(),
             kind=kind,
-            schema=schema,
+            schema=obj['schema'],
             mtime=float(report_path.stat().st_mtime),
             report=obj,
             markdown=md_text,

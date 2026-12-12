@@ -114,7 +114,8 @@ test("real random single game, action selection and final result", async ({
   for (let i = 0; i < 180; i++) {
     if (await page.locator(".result-modal").count()) break;
     const tile = page.locator(".self-hand button:not(:disabled)").first();
-    const pass = page.getByRole("button", { name: "跳过", exact: true });
+    // A disabled pass can linger during playback and disappear on the next draw.
+    const pass = page.getByRole("button", { name: "跳过", exact: true, disabled: false });
     if (await tile.count()) {
       await tile.click();
     } else if (await pass.count()) await pass.click();

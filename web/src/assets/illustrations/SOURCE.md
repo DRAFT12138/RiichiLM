@@ -8,48 +8,63 @@ legal actions, scores, or hidden information.
 and is used for loading and table scenery. On 2026-11-04 it was edited with
 image generation to remove the unrelated hostess, retaining scenery only.
 
-## Character-specific illustrations (full-body, half-body & avatars)
+## Moonlit parlor and characters
 
-On 2026-11-04, `victory-0.webp` through `victory-12.webp` were generated with
-OpenAI image generation, using the existing library images below as explicit
-visual references. Each preserves the selected character's hair, eye color,
-accessories, and costume. IDs match `characterNames` in `web/src/cast.ts`.
+The lobby and roster were redrawn on 2026-12-12 using the built-in OpenAI
+image generator. An illustrated game lobby concept guided the layout.
+`veranda.webp` is the Kyoto lake scene. The three game-mode backgrounds
+(`hanchan.webp`, `tonpuu.webp`, `single.webp`) come from one landscape
+triptych. `launch.webp` is the transparent gold button surround and
+`jade-felt.webp` the table surface. Labels and controls are rendered in
+React. The original tile SVGs and their attribution remain in `../tiles/`.
 
-On 2026-12-06, characters `1, 2, 3, 7, 8, 9, 10, 11, 12` were refined and
-outpainted image-to-image from their existing `victory-*.webp` references using
-Gemini image generation (preserving the original detailed bishoujo illustration
-style while diversifying face shapes and expressions and completing full-body
-legs/shoes). All 13 characters were then normalized into three unified asset
-variants:
+Each of the 13 original adult characters has a separate full-length master.
+The festival outfits were illustrated from the previous character references
+to preserve each face, expression, hairstyle, pose and signature object.
+The costumes have individual themes, including Sakura's cherry blossoms,
+Mio's embroidered koi, Hibana's cranes, Seiran's jade ornaments, Hoshino's
+astrolabe and Aoba's peacock feathers. Portrait framing is individual.
+The legacy group images and host references are unused.
+IDs follow `characterNames` in `web/src/cast.ts`. A character can be the
+guide or occupy one seat. The same seat ID is used for calls, loading,
+spectating, and results. Multiple winners can be viewed individually.
+Final standings feature the first-place character. Draws use scenery.
 
-- `victory-0.webp` .. `victory-12.webp` (`1024×1536` RGBA): unified head-to-shoes
-  **full-body** standing artwork used in the lobby showcase and loading room.
-- `bust-0.webp` .. `bust-12.webp` (`960×1200` RGBA): unified waist-up
-  **half-body** artwork used in round and match result panels.
-- `portrait-0.webp` .. `portrait-12.webp` (`384×384` WebP): unified close-up
-  head-and-shoulders **avatars** used in lobby seats, in-game nameplates, call
-  cut-ins, and loading selectors.
+The README banner (`assets/brand/riichilm-table.jpg` at the repository
+root) features a separate moonlit scene generated with the new Sakura
+festival outfit as a reference. Its hand was typeset from the original CC0
+tile faces and matches the first example on the homepage.
 
-| ID | Character | Reference |
-| --- | --- | --- |
-| 0 | 小樱 | `seat-portraits.png`, first column |
-| 1 | 小凛 | `seat-portraits.png`, second column |
-| 2 | 小澪 | `seat-portraits.png`, third column |
-| 3 | 小桃 | `seat-portraits.png`, fourth column |
-| 4 | 绯花 | `formal-portraits.webp`, first column |
-| 5 | 紫苑 | `formal-portraits.webp`, second column |
-| 6 | 青岚 | `formal-portraits.webp`, third column |
-| 7 | 花音 | `festival-portraits.webp`, first column |
-| 8 | 星乃 | `festival-portraits.webp`, second column |
-| 9 | 若叶 | `festival-portraits.webp`, third column |
-| 10 | 青羽 | `teal-host.webp` |
-| 11 | 桃香 | `school-host.webp` |
-| 12 | 小葵 | `cardigan-host.webp` |
+## Reproducing the two crops
 
-Results select the actual winning seat's character. Multiple winners can be
-selected individually; final standings show the first-place character. Ordinary
-draws show scenery. The unrelated generic `victory-host.webp` has been removed.
-Generated PNG originals were encoded as WebP for the browser bundle.
+- `victory-N.webp` is the 1024×1536 transparent full-length master, fitted
+  without stretching and encoded at quality 94. The lobby frames the upper
+  part. The character selector and loading screen show the entire figure.
+- `bust-N.webp` is the upper-body crop for the selector and results.
+  Start at (x, 0) and use height = width × 5/4.
+- `portrait-N.webp` is the square face crop for seats and avatars.
+
+Both crops are taken directly from the **encoded full-length WebP**.
+Coordinates below are source pixels from the top left. Use Sharp 0.35.6
+`extract`, then `resize` to 960×1200 (bust) or 384×384 (portrait), then
+`webp` with effort 5 and quality 90 or 92 respectively. Retain alpha.
+There is no separate generation or facial retouching step for either crop.
+
+| ID | Character | Bust x, width | Portrait x, y, side |
+| --- | --- | --- | --- |
+| 0 | 小樱 | 177, 628 | 376, 24, 298 |
+| 1 | 小凛 | 243, 532 | 357, 3, 290 |
+| 2 | 小澪 | 160, 648 | 339, 19, 309 |
+| 3 | 小桃 | 246, 536 | 346, 10, 347 |
+| 4 | 绯花 | 201, 580 | 350, 0, 275 |
+| 5 | 紫苑 | 259, 504 | 374, 0, 273 |
+| 6 | 青岚 | 216, 544 | 329, 34, 264 |
+| 7 | 花音 | 21, 844 | 337, 25, 320 |
+| 8 | 星乃 | 202, 568 | 340, 0, 291 |
+| 9 | 若叶 | 150, 608 | 247, 10, 334 |
+| 10 | 青羽 | 227, 532 | 362, 4, 278 |
+| 11 | 桃香 | 201, 608 | 376, 16, 298 |
+| 12 | 小葵 | 234, 560 | 364, 22, 285 |
 
 These are original designs, not artwork extracted from Mahjong Soul.
 No external image or sound service is contacted at runtime. Sound cues are

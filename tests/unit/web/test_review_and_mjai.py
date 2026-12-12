@@ -1,9 +1,12 @@
 """Tests for Web MJAI export, ReviewManager endpoints, and mjai: bot seats."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
+import multiprocessing
 from pathlib import Path
 import sys
+import threading
 import time
 import uuid
 
@@ -318,6 +321,54 @@ def test_review_manager_start_status_cancel_and_page_reset(tmp_path: Path):
             f"/api/review/status?page_id={page_id}&job_id={done_job}", headers=headers
         )
         assert stale.status_code == 409
+
+
+def test_page_takeover_overlaps_review_status_cancel_and_replacement(tmp_path: Path):
+    (tmp_path / "demo.pt").write_bytes(b"weights-stub")
+    session = Session(tmp_path, weights_root=tmp_path)
+    manager = ReviewManager(session, worker_target=_fake_review_worker_slow)
+    old_page, new_page = "page-old", "page-new"
+    takeover = threading.Barrier(2, timeout=10)
+    replacement_started = threading.Barrier(2, timeout=10)
+
+    def delayed_reset(retired_page):
+        takeover.wait()
+        replacement_started.wait()
+        manager.stop(retired_page)
+
+    try:
+        session.init_page(old_page, 0)
+        model_id = session.catalog.snapshot()["runs"][0]["checkpoints"][0]["id"]
+        options = dict(model_id=model_id, mjai_jsonl='{"type":"end_game"}')
+        old_job = manager.start(page_id=old_page, **options)["job_id"]
+        _wait_until(lambda: manager.status(page_id=old_page, job_id=old_job)["progress_done"] == 1)
+        old_reader, old_pid = manager._reader, manager._proc.pid
+        session.on_page_reset = delayed_reset
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            reset = pool.submit(session.init_page, new_page, session.generation)
+            takeover.wait()
+            for operation in (manager.status, manager.cancel):
+                with pytest.raises(MahjongError) as stale:
+                    operation(page_id=old_page, job_id=old_job)
+                assert stale.value.code == "STALE_DECISION"
+            new_job = manager.start(page_id=new_page, **options)["job_id"]
+            replacement_started.wait()
+            assert reset.result(timeout=5) == {"page_id": new_page}
+
+        assert not old_reader.is_alive()
+        assert old_pid not in {child.pid for child in multiprocessing.active_children()}
+        current = dict(page_id=new_page, job_id=new_job)
+        _wait_until(lambda: manager.status(**current)["progress_done"] == 1)
+        assert manager.status(**current)["status"] == "running"
+        assert manager._proc.is_alive()
+        new_reader, new_pid = manager._reader, manager._proc.pid
+        assert manager.cancel(**current)["status"] == "cancelled"
+        assert not new_reader.is_alive()
+        assert new_pid not in {child.pid for child in multiprocessing.active_children()}
+        assert manager.status(**current)["status"] == "cancelled"
+    finally:
+        manager.stop()
+        session.close()
 
 
 def test_web_table_engine_runs_mock_mjai_bot_to_round_end(tmp_path: Path):

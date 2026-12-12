@@ -1,3 +1,4 @@
+import { characterBustArtwork, characterVictoryArtwork } from "./art";
 import { useI18n, LanguageSwitcher, type Translator } from "./i18n";
 import {
   ArrowRight,
@@ -13,11 +14,11 @@ import {
   Play,
   Settings,
   SkipForward,
+  Trophy,
   MessageSquareText,
-  UserRound,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Candidate, Meld, Player, Table, SpectatorControl, Winner } from "./types";
 import { useLabels } from "./labels";
 import { Tile, tileName } from "./Tile";
@@ -33,19 +34,6 @@ import {
   isFuriten,
   normalizeTileKind,
 } from "./mahjong";
-
-const victoryArt = import.meta.glob<string>("./assets/illustrations/victory-*.webp", {
-  eager: true,
-  query: "?url",
-  import: "default",
-});
-const bustArt = import.meta.glob<string>("./assets/illustrations/bust-*.webp", {
-  eager: true,
-  query: "?url",
-  import: "default",
-});
-const characterVictoryArtwork = (id: number) => victoryArt[`./assets/illustrations/victory-${id}.webp`];
-const characterBustArtwork = (id: number) => bustArt[`./assets/illustrations/bust-${id}.webp`];
 
 type DiscardMode = "single" | "double";
 type AiPace = "standard" | "fast" | "instant";
@@ -300,9 +288,7 @@ function Opponent({
       >
         <div className="seat-info">
           <span className={`seat-wind ${player.dealer ? "is-dealer" : ""}`}>{winds[player.wind]}</span>
-          <span className={`seat-avatar portrait-${portrait}`} title={t(characterNames[portrait])} aria-hidden="true">
-            <Bot size={17} />
-          </span>
+          <span className={`seat-avatar portrait-${portrait}`} title={t(characterNames[portrait])} aria-hidden="true" />
           <div className="seat-identity">
             <strong>{labels[player.seat]}{active && <span className="seat-thinking"> · {t("思考中")}</span>}</strong>
             <SeatPolicy table={table} seat={player.seat} />
@@ -325,23 +311,25 @@ function Opponent({
             </span>
           )}
         </div>
-        <div className="opponent-hand">
-          {Array.from({ length: player.hand_count }, (_, i) => {
-            const isSlot = i === animatedSlot;
-            if (isSlot) {
-              return (
-                <span
-                  key={`${i}-${activeDiscard!.id}`}
-                  className={`opponent-hand-slot ${activeDiscard!.tsumogiri ? "is-tsumogiri-out" : "is-tedashi-out"}`}
-                >
-                  <Tile small back />
-                </span>
-              );
-            }
-            return <Tile key={i} small back />;
-          })}
+        <div className="opponent-tiles">
+          <div className="opponent-hand">
+            {Array.from({ length: player.hand_count }, (_, i) => {
+              const isSlot = i === animatedSlot;
+              if (isSlot) {
+                return (
+                  <span
+                    key={`${i}-${activeDiscard!.id}`}
+                    className={`opponent-hand-slot ${activeDiscard!.tsumogiri ? "is-tsumogiri-out" : "is-tedashi-out"}`}
+                  >
+                    <Tile small back />
+                  </span>
+                );
+              }
+              return <Tile key={i} small back />;
+            })}
+          </div>
+          <Melds player={player} position={position} labels={labels} doraSet={doraSet} onPreview={onPreview} />
         </div>
-        <Melds player={player} position={position} labels={labels} doraSet={doraSet} onPreview={onPreview} />
       </div>
       {position !== 2 && (
         <div
@@ -349,7 +337,7 @@ function Opponent({
           data-seat={player.seat}
         >
           <span>
-            {labels[player.seat]} · {winds[player.wind]}
+            {labels[player.seat]} · {locale === "en" ? player.wind : winds[player.wind]}
           </span>
           <span className={`compact-portrait portrait-${portrait}`} title={t(characterNames[portrait])} aria-hidden="true" />
           <b className={diffClass}>{formattedScore}</b>
@@ -592,7 +580,8 @@ export function Game({
     stageRef = useRef<HTMLDivElement>(null),
     prevTableRef = useRef<Table | null>(null),
     bannerSeq = useRef(0),
-    suppressClickKey = useRef<string | null>(null);
+    gesture = useRef<{ pointerId: number; startY: number; key: string; candidateId: string } | null>(null),
+    allowPointerClick = useRef(false);
 
   const updateDiscardMode = (mode: DiscardMode) => {
     setDiscardMode(mode);
@@ -660,6 +649,7 @@ export function Game({
   // Close settings popover on outside click.
   useEffect(() => {
     if (!settingsOpen) return;
+    settingsRef.current?.querySelector("button")?.focus();
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (
@@ -883,15 +873,15 @@ export function Game({
     return () => window.clearTimeout(timer);
   }, [banner]);
 
-  useEffect(() => {
+  const decisionWindow = JSON.stringify([table.table_id, table.round_id, table.revision, table.viewer, table.window]);
+  useLayoutEffect(() => {
     setGroup(null);
     setHoveredChoice(null);
     setPreview(null);
     setSelectedHand(null);
-    setDragState(null);
     setSubmitted(false);
     submissionLock.current = false;
-  }, [table.revision, table.round_id, table.table_id, table.viewer]);
+  }, [decisionWindow]);
 
   useEffect(() => {
     if (
@@ -982,7 +972,6 @@ export function Game({
       setSubmitted(true);
       setPreview(null);
       setSelectedHand(null);
-      setDragState(null);
       setHoveredChoice(null);
       setGroup(null);
       if (!(await onAction(c))) {
@@ -1068,16 +1057,19 @@ export function Game({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !sessionInvalid) {
         if (exitConfirm) setExitConfirm(false);
-        else if (settingsOpen) { setSettingsOpen(false); settingsButtonRef.current?.focus(); }
         else if ((table.state === "round_result" || table.state === "finished") && !resultHidden) setResultHidden(true);
+        else if (settingsOpen) { setSettingsOpen(false); settingsButtonRef.current?.focus(); }
+        else if (help) { setHelp(false); helpButtonRef.current?.focus(); }
         else if (group) { setGroup(null); setHoveredChoice(null); }
         else if (selectedHand) { setSelectedHand(null); setPreview(null); }
-        else if (help) { setHelp(false); helpButtonRef.current?.focus(); }
         return;
       }
-      if (sessionInvalid || exitConfirm || event.metaKey || event.ctrlKey || event.altKey) return;
-      const tag = (document.activeElement as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (sessionInvalid || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      const focused = document.activeElement;
+      if (
+        document.querySelector('dialog[open], [role="dialog"], [role="menu"], .sound-popover, .choice-panel') ||
+        focused?.closest('input, select, textarea, [contenteditable="true"], [aria-haspopup], .table-tools')
+      ) return;
 
       if (event.key === "h" || event.key === "H" || event.key === "?") {
         event.preventDefault();
@@ -1133,7 +1125,7 @@ export function Game({
       }
 
       if (table.spectator && table.state === "playing") {
-        if (event.key === " " && tag !== "BUTTON") {
+        if (event.key === " " && focused?.tagName !== "BUTTON") {
           event.preventDefault();
           if (!pending && !table.busy) onControl(table.paused ? "resume" : "pause");
         } else if (event.key === "." && table.paused && !pending && !table.busy) {
@@ -1220,20 +1212,16 @@ export function Game({
   const trigger = table.response_window && candidates.length ? table.response_trigger : null;
   const windAt = (relativePosition: number) => {
     const player = presentedTable.players?.find((p) => position(p.seat) === relativePosition);
-    return player ? winds[player.wind] : "";
+    return player ? (locale === "en" ? player.wind : winds[player.wind]) : "";
   };
   const playerAt = (relativePosition: number) =>
     presentedTable.players?.find((p) => position(p.seat) === relativePosition);
   const presentedOwn = presentedTable.players?.find((p) => p.seat === viewer);
 
-  const handleTileClick = (key: string, tile: string, drawn = false, forceImmediate = false) => {
-    if (suppressClickKey.current === key) {
-      suppressClickKey.current = null;
-      return;
-    }
+  const handleTileClick = (key: string, tile: string, drawn: boolean) => {
     const c = findDiscard(tile, drawn);
     if (!c) return;
-    if (!forceImmediate && discardMode === "double" && selectedHand?.key !== key) {
+    if (discardMode === "double" && selectedHand?.key !== key) {
       setSelectedHand({ key, tile });
       setPreview(tile);
       return;
@@ -1241,49 +1229,51 @@ export function Game({
     void submit(c);
   };
 
-  const handleTilePointerDown = (
-    event: React.PointerEvent<HTMLButtonElement>,
-    key: string,
-    tile: string,
-    drawn: boolean,
-  ) => {
-    if (event.button !== 0 || busy || table.spectator) return;
-    const c = findDiscard(tile, drawn);
-    if (!c) return;
-    const startY = event.clientY;
-    const pointerId = event.pointerId;
-    let maxLift = 0;
+  const canDrag = table.state === "playing" && !!table.window && !table.spectator && !busy;
+  const finishGesture = useEffectEvent((id: string, dy: number) => {
+    const candidate = candidates.find((c) => c.id === id);
+    if (!candidate) return;
+    if (dy <= -36) void submit(candidate);
+    else allowPointerClick.current = true;
+  });
 
-    const onMove = (moveEvent: PointerEvent) => {
-      if (moveEvent.pointerId !== pointerId) return;
-      const dy = moveEvent.clientY - startY;
-      maxLift = Math.min(maxLift, dy);
-      if (dy < -6) {
-        setDragState({ key, dy: Math.max(-72, dy) });
-      } else {
-        setDragState(null);
-      }
+  useLayoutEffect(() => {
+    setDragState(null);
+    if (!canDrag) return;
+    const onMove = (event: PointerEvent) => {
+      const drag = gesture.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const dy = event.clientY - drag.startY;
+      setDragState(dy < -6 ? { key: drag.key, dy: Math.max(-72, dy) } : null);
     };
-
-    const onUp = (upEvent: PointerEvent) => {
-      if (upEvent.pointerId !== pointerId) return;
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      const finalDy = upEvent.clientY - startY;
+    const onCancel = (event: PointerEvent) => {
+      if (gesture.current?.pointerId !== event.pointerId) return;
+      gesture.current = null;
       setDragState(null);
-      if (finalDy <= -36) {
-        suppressClickKey.current = key;
-        window.setTimeout(() => {
-          if (suppressClickKey.current === key) suppressClickKey.current = null;
-        }, 80);
-        void submit(c);
-      }
     };
+    const onUp = (event: PointerEvent) => {
+      const drag = gesture.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      gesture.current = null;
+      setDragState(null);
+      finishGesture(drag.candidateId, event.clientY - drag.startY);
+    };
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    window.addEventListener("pointermove", onMove, options);
+    window.addEventListener("pointercancel", onCancel, options);
+    window.addEventListener("pointerup", onUp, options);
+    return () => {
+      controller.abort();
+      gesture.current = null;
+      allowPointerClick.current = false;
+    };
+  }, [decisionWindow, canDrag, group]);
 
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+  const handleTilePointerDown = (event: React.PointerEvent<HTMLButtonElement>, key: string, candidate?: Candidate) => {
+    if (event.button !== 0 || !canDrag || !candidate || gesture.current) return;
+    allowPointerClick.current = false;
+    gesture.current = { pointerId: event.pointerId, startY: event.clientY, key, candidateId: candidate.id };
   };
 
   const resultSeats = table.final
@@ -1399,8 +1389,9 @@ export function Game({
                     <SoundControl />
                     <LanguageSwitcher />
                     {resultHidden && (table.state === "round_result" || table.state === "finished") && (
-                      <button ref={resultReopenRef} className="table-tool result-reopen" onClick={() => setResultHidden(false)}>
-                        {t("查看结算")}
+                      <button ref={resultReopenRef} className="table-tool result-reopen"
+                        aria-label={t("查看结算")} title={t("查看结算")} onClick={() => setResultHidden(false)}>
+                        <Trophy size={16} /><span>{t("查看结算")}</span>
                       </button>
                     )}
                     <button
@@ -1409,6 +1400,7 @@ export function Game({
                       ref={settingsButtonRef}
                       aria-label={t("牌桌设置")}
                       title={t("牌桌设置")}
+                      aria-haspopup="dialog"
                       aria-expanded={settingsOpen}
                       aria-controls="table-settings"
                       onClick={() => {
@@ -1462,7 +1454,7 @@ export function Game({
                       id="table-settings"
                       ref={settingsRef}
                       className="table-settings-popover"
-                      role="region"
+                      role="dialog"
                       aria-label={t("牌桌设置")}
                     >
                       <div className="table-help-heading">
@@ -1741,12 +1733,15 @@ export function Game({
                   ))}
 
                   {/* Mainstream Square Automatic Electronic Table Center */}
-                  <div
+                  <button
+                    type="button"
+                    aria-pressed={showScoreDiff}
+                    aria-label={t("点击切换点差")}
                     className={`table-center ${showScoreDiff ? "diff-active" : ""}`}
                     title={t("点击切换点差")}
                     onClick={() => setShowScoreDiff((v) => !v)}
                   >
-                    <div
+                    <span
                       className="center-compass"
                       data-turn={turnRelPos}
                       aria-hidden="true"
@@ -1755,8 +1750,8 @@ export function Game({
                       <span>{windAt(3)}</span>
                       <span>{windAt(1)}</span>
                       <span>{windAt(0)}</span>
-                    </div>
-                    <div className="center-scores" aria-hidden="true">
+                    </span>
+                    <span className="center-scores" aria-hidden="true">
                       {[2, 3, 1, 0].map((pos) => {
                         const pl = playerAt(pos);
                         if (!pl) return null;
@@ -1770,19 +1765,19 @@ export function Game({
                           </span>
                         );
                       })}
-                    </div>
-                    <div className="riichi-sticks-ring" aria-hidden="true">
+                    </span>
+                    <span className="riichi-sticks-ring" aria-hidden="true">
                       {[2, 3, 1, 0].map((pos) =>
                         playerAt(pos)?.riichi ? <span key={pos} className={`riichi-stick pos-${pos}`} /> : null,
                       )}
-                    </div>
-                    <div className="center-core">
-                      <div className="center-round-mini">{roundTitle}</div>
-                      <div className={`remaining ${presentedTable.live_remaining <= 10 ? "low" : ""}`}>
+                    </span>
+                    <span className="center-core">
+                      <span className="center-round-mini">{roundTitle}</span>
+                      <span className={`remaining ${presentedTable.live_remaining <= 10 ? "low" : ""}`}>
                         {t("余牌")}<strong>{presentedTable.live_remaining}</strong>
-                      </div>
-                    </div>
-                  </div>
+                      </span>
+                    </span>
+                  </button>
 
                   {presentedTable.players!.map((p) => (
                     <River
@@ -1801,9 +1796,8 @@ export function Game({
                   {/* Bottom-Left: Self Info & Quick Auto-Toggles */}
                   <div className={`self-info ${own.riichi ? "in-riichi" : ""}`} data-seat={own.seat}>
                     <span className={`seat-wind ${own.dealer ? "is-dealer" : ""}`}>{winds[own.wind]}</span>
-                    <span className={`seat-avatar portrait-${cast.seats[own.seat]}`} aria-hidden="true">
-                      {table.spectator ? <Bot size={17} /> : <UserRound size={17} />}
-                    </span>
+                    <span className={`seat-avatar portrait-${cast.seats[own.seat]}`}
+                      title={t(characterNames[cast.seats[own.seat]])} aria-hidden="true" />
                     <div className="self-seat-identity">
                       <strong>{labels[own.seat]}{table.spectator ? t(" · 观战视角") : ""}</strong>
                       <SeatPolicy table={table} seat={own.seat} />
@@ -1885,7 +1879,11 @@ export function Game({
                         </div>
                       </div>
                     )}
-                    <div className="self-hand" ref={handRef}>
+                    <div className="self-hand" ref={handRef} onClickCapture={(event) => {
+                      // Native pointer clicks follow pointerup. Only a tap completed in this window may activate a tile.
+                      if (event.detail > 0 && !allowPointerClick.current) event.stopPropagation();
+                      allowPointerClick.current = false;
+                    }}>
                       {(own.hand || []).map((tile, i) => {
                         const key = `hand-${i}-${tile}`;
                         const cand = findDiscard(tile, false);
@@ -1903,7 +1901,7 @@ export function Game({
                             selected={selectedHand?.key === key}
                             dragOffsetY={dy}
                             onClick={table.spectator ? undefined : () => handleTileClick(key, tile, false)}
-                            onPointerDown={table.spectator ? undefined : (e) => handleTilePointerDown(e, key, tile, false)}
+                            onPointerDown={table.spectator ? undefined : (e) => handleTilePointerDown(e, key, cand)}
                             onPreview={setPreview}
                             disabled={busy || !cand}
                             dim={showIllegal && !cand}
@@ -1927,7 +1925,7 @@ export function Game({
                               dragOffsetY={dy}
                               isNew
                               onClick={table.spectator ? undefined : () => handleTileClick(key, drawnTile, true)}
-                              onPointerDown={table.spectator ? undefined : (e) => handleTilePointerDown(e, key, drawnTile, true)}
+                              onPointerDown={table.spectator ? undefined : (e) => handleTilePointerDown(e, key, cand)}
                               onPreview={setPreview}
                               disabled={busy || !cand}
                               dim={showIllegal && !cand}
@@ -2166,7 +2164,7 @@ export function Game({
                         alt={t("{name}的结算立绘", { name: t(characterNames[featuredCharacter]) })}
                         onError={(event) => {
                           const fallback = characterVictoryArtwork(featuredCharacter);
-                          if (fallback && event.currentTarget.src !== fallback) {
+                          if (fallback && event.currentTarget.getAttribute("src") !== fallback) {
                             event.currentTarget.src = fallback;
                           }
                         }}

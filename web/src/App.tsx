@@ -7,7 +7,7 @@ import { Setup, ModelLibrary } from "./Setup";
 import { Game } from "./Game";
 import { Review } from "./Review";
 import { Bench } from "./Bench";
-import { randomCast } from "./cast";
+import { chooseCharacter, randomCast } from "./cast";
 import { SoundControl } from "./sound";
 const invalidPage = (error: unknown) => error instanceof api.ApiError &&
   (error.status === 403 || (error.status === 409 && error.code === "STALE_DECISION" && error.message === "页面已失效，请刷新并重新开局"));
@@ -201,22 +201,23 @@ export function App() {
       }
     });
   }
-  async function exit() {
-    return run(async () => {
-      const id = active.current;
-      if (id) {
-        try { await api.close(id); }
-        catch (error) {
-          // A lost close response is harmless to retry; a confirmed empty table
-          // means the close did succeed.
-          const current = await api.table().catch(() => undefined);
-          if (current !== null) throw error;
-        }
+  async function closeCurrentTable() {
+    const id = active.current;
+    if (id) {
+      try { await api.close(id); }
+      catch (error) {
+        // A lost close response is harmless to retry; a confirmed empty table
+        // means the close did succeed.
+        const current = await api.table().catch(() => undefined);
+        if (current !== null) throw error;
       }
-      active.current = null;
-      setTable(null);
-      setCast((previous) => randomCast(previous));
-    });
+    }
+    active.current = null;
+    setTable(null);
+    setCast((previous) => randomCast(previous));
+  }
+  async function exit() {
+    return run(closeCurrentTable);
   }
   async function causalSnapshot(expected: Table, requireAdvance = true) {
     while (mounted.current && active.current === expected.table_id) {
@@ -317,14 +318,12 @@ export function App() {
   }
   async function reviewTable() {
     if (!table) return;
-    try {
+    await run(async () => {
       const data = await api.tableMjai();
+      await closeCurrentTable();
       setReviewPrefill({ mjaiJsonl: data.mjai_jsonl, mode: data.mode });
-      await exit();
       setView("review");
-    } catch (e) {
-      setError((e as Error).message);
-    }
+    });
   }
   const reconnect = () => {
     void run(async () => {
@@ -360,16 +359,16 @@ export function App() {
                 title={t("RiichiLM 官网")}
               >
                 <span className="brand-symbol" aria-hidden="true">
-                  <svg viewBox="0 0 24 30" width="18" height="22" fill="none">
-                    <rect x="2" y="2" width="20" height="26" rx="4" fill="currentColor" fillOpacity="0.14" stroke="currentColor" strokeWidth="1.6" />
-                    <circle cx="12" cy="15" r="4.2" fill="#e14d43" />
-                    <circle cx="12" cy="15" r="1.4" fill="#fafaf8" />
+                  <svg viewBox="0 0 32 38" width="32" height="38" fill="none">
+                    <rect x="3" y="3" width="26" height="34" rx="5" fill="#397d71" />
+                    <rect x="3" y="1" width="26" height="32" rx="5" fill="#fff4d7" stroke="#cfa264" />
+                    {[0, 72, 144, 216, 288].map(angle =>
+                      <path key={angle} transform={`rotate(${angle} 16 17)`}
+                        d="M16 17Q9 11 14 7L16 9L18 7Q23 11 16 17" fill="#cd4761" />)}
+                    <circle cx="16" cy="17" r="2.4" fill="#f8ce78" />
                   </svg>
                 </span>
-                <span className="brand-text">
-                  <strong>RiichiLM</strong>
-                  <small>{t("学习 · 对局 · 探索")}</small>
-                </span>
+                <span className="brand-text"><strong>RiichiLM</strong></span>
               </a>
 
               <nav className="topbar-nav" aria-label={t("对局大厅")}>
@@ -485,6 +484,7 @@ export function App() {
               start={start}
               pending={pending || sessionInvalid}
               cast={cast}
+              chooseCast={(slot, id) => setCast((previous) => chooseCharacter(previous, slot, id))}
               shuffleCast={() => setCast((previous) => randomCast(previous))}
               config={setupConfig}
               setConfig={setSetupConfig}

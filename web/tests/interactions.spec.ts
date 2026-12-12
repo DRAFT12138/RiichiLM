@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { characterNames, lobbyHostIds, randomCast } from "../src/cast";
 import type { Candidate, Table } from "../src/types";
 
@@ -17,7 +17,7 @@ test("all generated portraits can be drawn and render in every character slot", 
   const seenHosts = new Set<number>();
   for (let i = 0; i < 200; i++) {
     const cast = randomCast(undefined, random);
-    expect(new Set(cast.seats).size).toBe(4);
+    expect(new Set([cast.host, ...cast.seats]).size).toBe(5);
     cast.seats.forEach((seat) => seenSeats.add(seat));
     seenHosts.add(cast.host);
   }
@@ -62,6 +62,20 @@ test("all generated portraits can be drawn and render in every character slot", 
   }, characterNames.length);
   for (const contexts of portraits) expect(new Set(contexts).size).toBe(1);
   expect(new Set(portraits.map((contexts) => contexts[0])).size).toBe(characterNames.length);
+
+  // Kanon holds a lantern at the far edge of the widest pose.
+  await page.locator(".lobby-guide-name").click();
+  await page.locator(".picker-grid .portrait-7").click();
+  await page.getByRole("button", { name: "确认选择" }).click();
+  const art = page.locator('.lobby-host-standee[data-character="7"]');
+  await art.evaluate((image: HTMLImageElement) => image.decode());
+  for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [320, 690]]) {
+    await page.setViewportSize({ width, height });
+    const stage = (await page.locator(".lobby-host-stage").boundingBox())!;
+    const image = (await art.boundingBox())!;
+    expect(image.x).toBeGreaterThanOrEqual(stage.x - 1);
+    expect(image.x + image.width).toBeLessThanOrEqual(stage.x + stage.width + 1);
+  }
 });
 
 function snapshot(candidates = [discard]): Table {
@@ -226,6 +240,51 @@ test("lobby keeps configuration and launch summary usable on desktop and mobile"
   }
 });
 
+test("character previews swap occupied slots without changing the configured policies", async ({ page }) => {
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({ json: path === "/api/bootstrap"
+      ? { token: "fixture", generation: 1, device: "cpu" }
+      : path === "/api/catalog"
+        ? { runs: [], errors: [], llms: [{ id: "llm:1", name: "示例", model: "example" }] } : {} });
+  });
+  await page.goto("/");
+  await page.locator("#opponent-0").selectOption("llm:1");
+  const avatar = (seat: number) => page.locator(`.opponent-grid [data-seat="${seat}"] .bot-icon`);
+  const id = async (element: Locator) => Number((await element.getAttribute("class"))!.match(/portrait-(\d+)/)![1]);
+  const host = await id(page.locator(".welcome-character"));
+  const south = await id(avatar(1));
+  await page.locator(".lobby-guide-name").click();
+  const picker = page.getByRole("dialog");
+  await expect(picker.locator(".picker-grid button")).toHaveCount(characterNames.length);
+  await picker.getByRole("button", { name: characterNames[south], exact: true }).click();
+  const art = picker.locator("img");
+  await expect(art).toHaveAttribute("src", new RegExp(`victory-${south}-`));
+  await picker.getByRole("button", { name: "半身" }).click();
+  await expect(art).toHaveAttribute("src", new RegExp(`bust-${south}-`));
+  await expect(art).toHaveAttribute("alt", characterNames[south]);
+  await picker.getByRole("button", { name: "确认选择" }).click();
+  await expect(page.locator(".lobby-host-standee")).toHaveAttribute("src", new RegExp(`victory-${south}-`));
+  expect(await id(avatar(1))).toBe(host);
+  await expect(page.locator("#opponent-0")).toHaveValue("llm:1");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "纯 AI 观战" }).click();
+  const east = await id(avatar(0));
+  const seat = page.locator('.opponent-card[data-seat="1"] button');
+  await seat.click();
+  await picker.locator(`.portrait-${east}`).click();
+  await page.keyboard.press("Escape");
+  expect(await id(avatar(1))).toBe(host);
+  await seat.click();
+  await picker.locator(`.portrait-${east}`).click();
+  await picker.getByRole("button", { name: "确认选择" }).click();
+  expect(await id(avatar(0))).toBe(host);
+  expect(await id(avatar(1))).toBe(east);
+  await expect(page.locator("#opponent-0")).toHaveValue("random");
+  await expect(page.locator("#opponent-1")).toHaveValue("llm:1");
+});
+
 test("mobile spectator scores do not obscure the opposite hand", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const table = snapshot();
@@ -244,6 +303,14 @@ test("mobile spectator scores do not obscure the opposite hand", async ({ page }
     expect(box.y).toBeGreaterThanOrEqual(opposite.y + opposite.height);
   }
   await expect(page.getByRole("combobox", { name: "观战视角" })).toBeVisible();
+  const notes = page.getByRole("button", { name: "AI决策说明" });
+  for (const [width, height] of [[390, 844], [844, 390], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    await notes.click();
+    await expect(page.locator(".decision-panel")).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".self-hand .drawn-tile")).toBeInViewport({ ratio: 1 });
+    await notes.click();
+  }
   for (const width of [900, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const controls = (await page.locator(".spectator-controls").boundingBox())!;
@@ -321,6 +388,8 @@ test("all four seats show actual model names or random strategy during thinking 
       await expect(policy(seat)).toHaveAttribute("title", expected[seat]);
     }
     expect(await page.locator("body").evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(width);
+    // The flex item used to collapse to 0px on a 320px screen even with no open melds.
+    expect((await policy(table.viewer!).boundingBox())!.width, `policy at ${width}px`).toBeGreaterThanOrEqual(60);
     await page.screenshot({ path: testInfo.outputPath(`seat-models-${width}.png`) });
   }
   table.viewer = 2;
@@ -616,6 +685,30 @@ test("exit confirmation is keyboard accessible and returns focus", async ({ page
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(exit).toBeFocused();
+});
+
+test("settings owns keyboard input until Escape returns focus to its opener", async ({ page }) => {
+  const pon: Candidate = { id: "pon", kind: "A_PON", args: ["KAMICHA", "TILE_5p", "TILE_5p", "TILE_5pr"] };
+  const { actions } = await openFixture(page, snapshot([discard, pon, pass]));
+  const opener = page.getByRole("button", { name: "牌桌设置", exact: true });
+  const dialog = page.getByRole("dialog", { name: "牌桌设置" });
+  await opener.click();
+  const close = dialog.getByRole("button", { name: "关闭", exact: true }).first();
+  await expect(close).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(close).toBeFocused();
+  const toggle = page.getByRole("button", { name: "不鸣", exact: true });
+  await toggle.focus(); // Settings is nonmodal and remains open as focus moves outside.
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("p");
+  await expect(toggle).toBeFocused();
+  await expect(page.locator(".pon-button")).toBeEnabled();
+  expect(actions).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await page.getByRole("button", { name: "打出 5pr" }).press("p");
+  await expect.poll(() => actions).toEqual(["pon"]);
 });
 
 test("preview matches red and ordinary tiles; clicking submits once without confirmation", async ({
@@ -967,6 +1060,42 @@ for (const [label, candidates, handAllowed, drawAllowed, selected] of [
   });
 }
 
+test("touch discards ignore cancellation and a window change mid-drag", async ({ page }) => {
+  const draw: Candidate = { id: "draw", kind: "A_DISCARD", args: ["TILE_5pr", "TSUMOGIRI"] };
+  const table = snapshot([discard, draw]);
+  table.players![0].drawn = "5pr";
+  const { actions } = await openFixture(page, table);
+  const hand = page.locator(".self-hand > button").first();
+  const drawn = page.locator(".drawn-tile button");
+  const lifted = { pointerType: "touch", pointerId: 7, clientY: 50 };
+  const lift = async (tile: Locator) => {
+    await tile.dispatchEvent("pointerdown", { ...lifted, clientY: 100, button: 0 });
+    await tile.dispatchEvent("pointermove", lifted);
+    await expect(tile).toHaveClass(/dragging/);
+  };
+
+  await lift(hand);
+  await hand.dispatchEvent("pointercancel", lifted);
+  await expect(hand).not.toHaveClass(/dragging/);
+  await expect(hand).toBeEnabled();
+  expect(actions).toEqual([]);
+
+  await lift(drawn);
+  table.window = { window_id: 2 }; // The same tiles and candidate IDs can recur.
+  table.view_version++;
+  await expect(drawn).not.toHaveClass(/dragging/);
+  await drawn.dispatchEvent("pointerup", lifted);
+  await drawn.dispatchEvent("click", { detail: 1 });
+  await expect(drawn).toBeEnabled();
+  expect(actions).toEqual([]);
+
+  await lift(drawn);
+  await drawn.dispatchEvent("pointerup", lifted);
+  await expect.poll(() => actions).toEqual(["draw"]);
+  await drawn.dispatchEvent("click", { detail: 1 });
+  expect(actions).toEqual(["draw"]);
+});
+
 test("compass follows actual winds and spectator position", async ({ page }) => {
   const table = snapshot([]);
   table.spectator = true;
@@ -1047,6 +1176,15 @@ test("multiple chi combinations expose consumed tiles and submit the chosen cand
   await page.getByRole("button", { name: "吃上家的 5p", exact: true }).click();
   expect(actions).toHaveLength(0);
   await expect(page.locator(".choice")).toHaveCount(2);
+  for (const [width, height] of [[390, 844], [844, 390], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator(".self-hand .drawn-tile")).toBeInViewport({ ratio: 1 });
+    for (const button of await page.locator(".action-buttons button").all()) {
+      await expect(button).toBeInViewport({ ratio: 1 });
+      await button.click({ trial: true });
+    }
+    await page.locator(".choice").last().click({ trial: true });
+  }
   await page.keyboard.press("Escape");
   await expect(page.locator(".choice")).toHaveCount(0);
   await page.getByRole("button", { name: "吃上家的 5p", exact: true }).click();
@@ -1651,6 +1789,15 @@ test("top-seat meld sideways tile aligns visually with source seat label", async
 
   await expect(melds.nth(2).locator(".meld-source")).toHaveText("你 · 碰");
   await expect(melds.nth(2).locator(".tile").nth(1)).toHaveClass(/sideways/);
+
+  for (const width of [1440, 1024, 900, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const row = (await page.locator(".opponent-seat.seat-2 .melds").boundingBox())!;
+    const hud = (await page.locator(".table-hud").boundingBox())!;
+    expect(row.x >= hud.x + hud.width || row.y >= hud.y + hud.height, `melds under HUD at ${width}px`).toBeTruthy();
+    expect(row.x).toBeGreaterThanOrEqual(0);
+    expect(row.x + row.width).toBeLessThanOrEqual(width);
+  }
 });
 
 test("burst AI discards pace step-by-step with tsumogiri/tedashi cues and respect instant pace", async ({ page }) => {

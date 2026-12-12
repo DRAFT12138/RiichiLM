@@ -181,9 +181,32 @@ def test_bench_catalog_lists_all_schemas_and_blocks_traversal(tmp_path: Path):
             cat.get_run(bad)
 
 
+@pytest.mark.parametrize('missing', [None, float('nan'), float('inf')])
+@pytest.mark.parametrize(('kind', 'section', 'score', 'secondary'), [
+    ('nanikiru', 'metrics', 'top1', 'nll'), ('offline', 'metrics', 'top1', 'nll'),
+    ('efficiency', 'efficiency', 'max_ukeire_rate', 'shanten_regression_rate'),
+])
+def test_bench_highlights_prefer_zero_to_missing(tmp_path: Path, kind, section, score, secondary, missing):
+    run = tmp_path / 'run'
+    run.mkdir()
+    report = {
+        'schema': f'mahjong-bench-{kind}/1',
+        'models': [{section: {'overall': {score: missing, secondary: 0.5}}},
+                   {section: {'overall': {score: 0.0, secondary: 0.25}}}],
+    }
+    (run / 'report.json').write_text(json.dumps(report))
+    catalog = BenchCatalog(tmp_path)
+    highlights = catalog.list_runs()['runs'][0]['highlights']
+    assert (highlights[score], highlights[secondary]) == (0.0, 0.25)
+    assert catalog.get_run('run')['report']['models'][0][section]['overall'][score] is None
+
+
 def test_web_bench_endpoints_and_compare_model_forwarding(tmp_path: Path, monkeypatch):
     bench_root = tmp_path / 'bench'
-    _seed_bench_reports(bench_root)
+    _seed_bench_reports(bench_root / 'batch')
+    broken = bench_root / 'batch' / 'broken'
+    broken.mkdir(parents=True)
+    (broken / 'report.json').write_text(json.dumps({'schema': 'mahjong-bench-paired/1', 'candidate': ['bad row']}))
     app = create_app(models_root=tmp_path, weights_root=tmp_path, bench_root=bench_root)
     client = TestClient(app, base_url=ORIGIN)
 
@@ -198,8 +221,10 @@ def test_web_bench_endpoints_and_compare_model_forwarding(tmp_path: Path, monkey
     res = client.get('/api/bench/runs', headers=_headers(token))
     assert res.status_code == 200
     assert len(res.json()['runs']) == 6
+    [error] = res.json()['errors']
+    assert error.startswith('batch/broken/report.json: ')
 
-    detail = client.get('/api/bench/runs/paired-demo', headers=_headers(token))
+    detail = client.get('/api/bench/runs/batch/paired-demo', headers=_headers(token))
     assert detail.status_code == 200
     assert detail.json()['report']['strength_claim'] is True
 

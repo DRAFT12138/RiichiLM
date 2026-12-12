@@ -1,27 +1,25 @@
 import { useI18n } from "./i18n";
 import {
   ArrowLeft,
-  ArrowRight,
   Bot,
+  Check,
   ChevronDown,
   ChevronRight,
   Cpu,
   Dices,
+  Eye,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   UserRound,
+  UsersRound,
 } from "lucide-react";
 import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import type { Catalog, Mode, SetupConfig } from "./types";
 import { useLabels } from "./labels";
-import type { Cast } from "./cast";
-import { characterNames } from "./cast";
-
-const victoryArt = import.meta.glob<string>("./assets/illustrations/victory-*.webp", {
-  eager: true,
-  import: "default",
-});
-const characterVictoryArtwork = (id: number) => victoryArt[`./assets/illustrations/victory-${id}.webp`];
+import { characterNames, type Cast, type CastSlot } from "./cast";
+import { characterVictoryArtwork } from "./art";
+import { CharacterPicker } from "./CharacterPicker";
 
 function readReducedMotion(): boolean {
   try {
@@ -77,6 +75,7 @@ export function Setup({
   ready,
   cast,
   shuffleCast,
+  chooseCast,
   config,
   setConfig,
   createUncertain,
@@ -89,6 +88,7 @@ export function Setup({
   ready: boolean;
   cast: Cast;
   shuffleCast: () => void;
+  chooseCast: (slot: CastSlot, id: number) => void;
   config: SetupConfig;
   setConfig: Dispatch<SetStateAction<SetupConfig>>;
   createUncertain: boolean;
@@ -100,10 +100,11 @@ export function Setup({
   const configLocked = pending || createUncertain;
   const { checkpoints, selectable, checkpointLabels } = useCatalogOptions(catalog);
   const reducedMotion = readReducedMotion();
+  const [editing, setEditing] = useState<CastSlot | null>(null);
 
   const seats = spectator ? [primary, ...opponents] : opponents;
-  const seatLabels = spectator ? observerNames : names.slice(1);
-  const seatWinds = spectator ? [t("东"), t("南"), t("西"), t("北")] : [t("南"), t("西"), t("北")];
+  const positions = spectator ? observerNames : names;
+  const seatLabels = spectator ? positions : positions.slice(1);
   const compassWinds = locale === "en" ? ["E", "S", "W", "N"] : [t("东"), t("南"), t("西"), t("北")];
   const invalidSeat = seats.findIndex(
     (id) =>
@@ -210,7 +211,7 @@ export function Setup({
                 {t("已不可用，请重新选择")}
               </option>
             )}
-          <option value="random">{t("纯随机策略")}</option>
+          <option value="random">{t("随机")}</option>
           {!!catalog.llms?.length && (
             <optgroup label={t("大语言模型 (LLM)")}>
               {catalog.llms.map((llm) => (
@@ -244,32 +245,30 @@ export function Setup({
     );
   }
 
-  function renderSeatCard(index: number, placement: "top" | "left" | "right" | "bottom") {
-    const value = seats[index];
-    const castIndex = spectator ? index : index + 1;
-    const isEast = spectator && index === 0;
+  function renderSeatCard(character: number, seat: number) {
+    const index = spectator ? seat : seat - 1;
+    const human = index < 0;
+    const label = positions[seat];
+    const name = t(characterNames[character]);
+    const change = t("更换{seat}角色", { seat: label });
     return (
-      <section
-        className={`opponent-card seat-slot-${placement} ${value !== "random" ? "is-assigned" : ""}`}
-        data-seat={castIndex}
-        key={index}
-      >
-        <div className="opponent-top">
-          <span className={`bot-icon portrait-${cast.seats[castIndex]}`} aria-hidden="true">
-            <Bot size={18} />
-          </span>
-          <div className="opponent-identity">
-            <strong>{seatLabels[index]}</strong>
-            <div className="opponent-meta-row">
-              <small>{t(characterNames[cast.seats[castIndex]])}</small>
-              <span className={`seat-marker ${isEast ? "is-dealer" : ""}`}>{seatWinds[index]}</span>
-            </div>
-          </div>
-        </div>
-        <label className="sr-only" htmlFor={`opponent-${index}`}>
-          {t("{seat}策略", { seat: seatLabels[index] })}
-        </label>
-        {renderPolicySelect(index, value)}
+      <section className={human ? "human-seat-card" : "opponent-card"} data-seat={seat} key={seat}>
+        <button type="button" className="seat-character" disabled={configLocked}
+          aria-label={`${change} · ${name}`} title={change} onClick={() => setEditing(seat)}>
+          <span className={`bot-icon portrait-${character}`} />
+          <span className="seat-marker">{compassWinds[seat]}</span>
+          <span className="seat-name">{name}</span>
+        </button>
+        {human ? (
+          <span className="human-control"><UserRound size={15} />{label}</span>
+        ) : (
+          <>
+            <label className="sr-only" htmlFor={`opponent-${index}`}>
+              {t("{seat}策略", { seat: label })}
+            </label>
+            {renderPolicySelect(index, seats[index])}
+          </>
+        )}
       </section>
     );
   }
@@ -280,27 +279,17 @@ export function Setup({
       data-motion={reducedMotion ? "reduced" : "standard"}
     >
       <section className="lobby-scene" aria-label={t("牌馆向导")}>
-        <div className="lobby-lantern-glow" aria-hidden="true" />
         <div className="lobby-petals" aria-hidden="true">
           {PETAL_INDICES.map((i) => (
             <span key={i} className={`lobby-petal petal-${i}`} />
           ))}
         </div>
 
-        <div className="lobby-scene-header">
-          <p className="lobby-scene-eyebrow">
-            {t("四人立直麻将")} · {t("本地运行")}
-          </p>
-          <h1 className="lobby-scene-slogan">
-            {spectator ? t("四家就位，静候开局。") : t("东家，等你入席。")}
-          </h1>
-        </div>
-
         <div className="lobby-host-stage">
-          <div className="lobby-hero-aura" aria-hidden="true" />
           <img
             key={cast.host}
             className="lobby-host-standee"
+            data-character={cast.host}
             src={characterVictoryArtwork(cast.host)}
             alt=""
             aria-hidden="true"
@@ -308,18 +297,18 @@ export function Setup({
         </div>
 
         <div className="lobby-scene-footer">
-          <div className="lobby-dialogue">
+          <button type="button" className="lobby-guide-name" disabled={configLocked}
+            aria-label={`${t("更换{seat}角色", { seat: t("牌馆向导") })} · ${t(characterNames[cast.host])}`}
+            title={t("选择角色")} onClick={() => setEditing("host")}>
             <span className={`welcome-character portrait-${cast.host}`} aria-hidden="true" />
-            <div className="lobby-dialogue-body">
-              <span className="lobby-guide-name">
-                {t(characterNames[cast.host])} · {t("牌馆向导")}
-              </span>
-              <p className="lobby-dialogue-line">
-                {spectator
-                  ? t("四席 AI 已入座，随时可以观战。")
-                  : t("牌局已备好，请东家入座。")}
-              </p>
-            </div>
+            {t(characterNames[cast.host])}
+            <ChevronRight size={16} />
+          </button>
+          <div className="lobby-dialogue">
+            <p className="lobby-dialogue-line">
+              {spectator ? t("四席 AI 已入座，随时可以观战。") : t("牌局已备好，请东家入座。")}
+            </p>
+            <p className="lobby-guide-hint">{modes[mode].desc}</p>
           </div>
 
           <button
@@ -335,8 +324,9 @@ export function Setup({
       </section>
 
       <aside className="launch-panel">
+        <div className="launch-frame" aria-hidden="true"><i /><i /><i /><i /></div>
         <div className="launch-head">
-          <h2>{t("选择你的牌局")}</h2>
+          <h1 className="lobby-heading"><span>{t("选择你的牌局")}</span></h1>
           <div className="play-mode-switch" role="group" aria-label={t("参与方式")}>
             <button
               type="button"
@@ -344,7 +334,7 @@ export function Setup({
               disabled={configLocked}
               onClick={() => setConfig((old) => ({ ...old, spectator: false }))}
             >
-              {t("真人对战")}
+              <UsersRound aria-hidden="true" />{t("真人对战")}
             </button>
             <button
               type="button"
@@ -352,7 +342,7 @@ export function Setup({
               disabled={configLocked}
               onClick={() => setConfig((old) => ({ ...old, spectator: true }))}
             >
-              {t("纯 AI 观战")}
+              <Eye aria-hidden="true" />{t("纯 AI 观战")}
             </button>
           </div>
         </div>
@@ -362,22 +352,57 @@ export function Setup({
             <button
               key={key}
               type="button"
-              className={`mode-card ${mode === key ? "chosen" : ""}`}
+              className={`mode-card mode-${key} ${mode === key ? "chosen" : ""}`}
+              title={value.desc}
               onClick={() => setConfig((old) => ({ ...old, mode: key }))}
               disabled={configLocked}
               aria-pressed={mode === key}
             >
               <span className="mode-title">{value.name}</span>
-              <span className="mode-desc">{value.desc}</span>
+              {mode === key && <span className="mode-check"><Check size={18} strokeWidth={3} /></span>}
             </button>
           ))}
         </div>
 
         <section className="lobby-seats-section" aria-label={t("落座席位")}>
-          <div className="launch-section-head">
-            <span className="launch-section-title">{t("落座席位")}</span>
+          <h2 className="lobby-heading"><span>{t("落座席位")}</span></h2>
+          <div className="opponent-grid">{cast.seats.map(renderSeatCard)}</div>
+
+          {hasAnyModels && (
+            <div className="lobby-seat-notes">
+              {allSamePolicy ? (
+                allSamePolicy === "random" && recommendedModel ? (
+                  <div className="opponent-note is-recommend">
+                    <button
+                      type="button"
+                      className="text-button recommend-btn"
+                      title={recommendedModel.shortName}
+                      disabled={configLocked}
+                      onClick={() => assignAllSeats(recommendedModel.id)}
+                    >
+                      {t("推荐：{name} · 一键入座", { name: recommendedModel.shortName })}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="opponent-note">
+                    {spectator ? t("四席 AI") : t("三位对手")}：{describePolicy(allSamePolicy)}
+                  </p>
+                )
+              ) : (
+                <div className="mixed-seat-notes">
+                  {seats.map((value, idx) => (
+                    <p className="opponent-note" key={idx}>
+                      {seatLabels[idx]}：{describePolicy(value)}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="seat-tools">
             <div className="launch-section-actions">
-              <button type="button" className="text-button model-lib-link" onClick={onOpenModels}>
+              <button type="button" className="text-button model-lib-link" title={t("本地模型库")} onClick={onOpenModels}>
                 <Cpu size={14} aria-hidden="true" />
                 {t("本地模型库")} ({selectable.length})
               </button>
@@ -392,134 +417,57 @@ export function Setup({
                 <RefreshCw size={14} aria-hidden="true" />
               </button>
             </div>
-          </div>
 
-          <div className={`lobby-table-map opponent-grid ${spectator ? "spectator-grid" : ""}`}>
-            <div className="mini-table-felt" aria-hidden="true">
-              <span className="compass-wind wind-top">{compassWinds[2]}</span>
-              <span className="compass-wind wind-left">{compassWinds[3]}</span>
-              <span className="compass-center-mark" />
-              <span className="compass-wind wind-right">{compassWinds[1]}</span>
-              <span className="compass-wind wind-bottom is-dealer">{compassWinds[0]}</span>
-            </div>
-
-            {spectator ? (
-              <>
-                {renderSeatCard(2, "top")}
-                {renderSeatCard(3, "left")}
-                {renderSeatCard(1, "right")}
-                {renderSeatCard(0, "bottom")}
-              </>
-            ) : (
-              <>
-                {renderSeatCard(1, "top")}
-                {renderSeatCard(2, "left")}
-                {renderSeatCard(0, "right")}
-                <section className="human-seat-card seat-slot-bottom" data-seat={0}>
-                  <div className="opponent-top">
-                    <span className={`bot-icon portrait-${cast.seats[0]}`} aria-hidden="true">
-                      <UserRound size={18} />
-                    </span>
-                    <div className="opponent-identity">
-                      <strong>{names[0]}</strong>
-                      <div className="opponent-meta-row">
-                        <small>
-                          {t(characterNames[cast.seats[0]])} · {t("真人")}
-                        </small>
-                        <span className="seat-marker is-dealer">{t("东")}</span>
-                      </div>
-                    </div>
-                  </div>
-                </section>
-              </>
-            )}
-          </div>
-
-          <div className="lobby-seat-notes">
-            {allSamePolicy ? (
-              allSamePolicy === "random" && !hasAnyModels ? (
-                <p className="opponent-note is-empty-guide">
-                  <span>{t("当前对手为随机策略")}</span>
-                  <span aria-hidden="true"> · </span>
-                  <a
-                    href="https://huggingface.co/Draft12138/RiichiLM-Base"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {t("加载开源 1M 基座权重 →")}
-                  </a>
-                </p>
-              ) : allSamePolicy === "random" && recommendedModel ? (
-                <div className="opponent-note is-recommend">
-                  <span>{spectator ? t("四席 AI：随机策略") : t("三位对手：随机策略")}</span>
-                  <button
-                    type="button"
-                    className="text-button recommend-btn"
+            {hasAnyModels ? (
+              <div className="quick-fill-box">
+                <label htmlFor="quick-fill-all">{t("一键全席")}</label>
+                <div className="select-wrap">
+                  <select
+                    id="quick-fill-all"
+                    value={allSamePolicy}
                     disabled={configLocked}
-                    onClick={() => assignAllSeats(recommendedModel.id)}
+                    onChange={(e) => {
+                      if (e.target.value) assignAllSeats(e.target.value);
+                    }}
                   >
-                    {t("推荐：{name} · 一键入座", { name: recommendedModel.shortName })}
-                  </button>
+                    <option value="" disabled>
+                      {t("全席设为该模型")}…
+                    </option>
+                    <option value="random">{t("随机")}</option>
+                    {catalog.llms?.map((llm) => (
+                      <option key={llm.id} value={llm.id}>
+                        LLM · {llm.name}
+                      </option>
+                    ))}
+                    {catalog.mjai_bots?.map((bot) => (
+                      <option key={bot.id} value={bot.id}>
+                        MJAI · {bot.name}
+                      </option>
+                    ))}
+                    {selectable.map((cp) => (
+                      <option key={cp.id} value={cp.id}>
+                        {checkpointLabels.get(cp.id)}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={14} aria-hidden="true" />
                 </div>
-              ) : (
-                <p className="opponent-note">
-                  {spectator ? t("四席 AI") : t("三位对手")}：{describePolicy(allSamePolicy)}
-                </p>
-              )
-            ) : (
-              <div className="mixed-seat-notes">
-                {seats.map((value, idx) => (
-                  <p className="opponent-note" key={idx}>
-                    {seatLabels[idx]}：{describePolicy(value)}
-                  </p>
-                ))}
               </div>
+            ) : (
+              <a className="weights-link" href="https://huggingface.co/Draft12138/RiichiLM-Base"
+                target="_blank" rel="noopener noreferrer">
+                {t("获取 1M 基座模型 ↗")}
+              </a>
             )}
           </div>
-
-          {hasAnyModels && (
-            <div className="quick-fill-box">
-              <label htmlFor="quick-fill-all">{t("一键全席")}</label>
-              <div className="select-wrap">
-                <select
-                  id="quick-fill-all"
-                  value={allSamePolicy}
-                  disabled={configLocked}
-                  onChange={(e) => {
-                    if (e.target.value) assignAllSeats(e.target.value);
-                  }}
-                >
-                  <option value="" disabled>
-                    {t("全席设为该模型")}…
-                  </option>
-                  <option value="random">{t("纯随机策略")}</option>
-                  {catalog.llms?.map((llm) => (
-                    <option key={llm.id} value={llm.id}>
-                      LLM · {llm.name}
-                    </option>
-                  ))}
-                  {catalog.mjai_bots?.map((bot) => (
-                    <option key={bot.id} value={bot.id}>
-                      MJAI · {bot.name}
-                    </option>
-                  ))}
-                  {selectable.map((cp) => (
-                    <option key={cp.id} value={cp.id}>
-                      {checkpointLabels.get(cp.id)}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={14} aria-hidden="true" />
-              </div>
-            </div>
-          )}
         </section>
 
         <details className="sampling-details">
           <summary className="sampling-summary">
             <span className="sampling-summary-left">
-              <ChevronRight size={15} className="sampling-chevron" aria-hidden="true" />
+              <SlidersHorizontal size={15} aria-hidden="true" />
               <span>{t("高级设置")}</span>
+              <ChevronRight size={15} className="sampling-chevron" aria-hidden="true" />
             </span>
             <span className="sampling-summary-value">{samplingSummaryText}</span>
           </summary>
@@ -644,11 +592,11 @@ export function Setup({
             <span>{spectator ? t("纯 AI 观战") : t("真人对战")}</span>
             <span aria-hidden="true"> · </span>
             <span>
-              {seats.length} {t("席")}
+              {t("{count} 席 AI", { count: seats.length })}
             </span>
           </p>
           <button
-            className="button primary start-button"
+            className="start-button"
             disabled={!ready || pending || invalidSeat !== -1}
             onClick={() => start(mode, seats, spectator, temperature, top_p)}
           >
@@ -661,7 +609,6 @@ export function Setup({
                   : spectator
                     ? t("开始观战")
                     : t("开始对局")}
-            <ArrowRight size={18} aria-hidden="true" />
           </button>
           <small className="launch-footnote">
             {t("仅本页内存运行 · 不保存对局历史")} ·{" "}
@@ -671,6 +618,17 @@ export function Setup({
           </small>
         </div>
       </aside>
+      {editing !== null && !configLocked && (
+        <CharacterPicker
+          current={editing === "host" ? cast.host : cast.seats[editing]}
+          slot={editing === "host" ? t("牌馆向导") : positions[editing]}
+          onClose={() => setEditing(null)}
+          onChoose={(id) => {
+            chooseCast(editing, id);
+            setEditing(null);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 const OFFLINE_REPORT = {
   schema: "mahjong-bench-offline/1",
@@ -71,83 +72,50 @@ const LADDER_REPORT = {
       label: "Base-1M",
       appearances: 64,
       pl_elo: 1500,
-      pl_elo_ci_low: 1465,
-      pl_elo_ci_high: 1535,
+      pl_elo_ci_low: null,
+      pl_elo_ci_high: null,
       mean_rank: 2.5,
       avoid_fourth_rate: 0.75,
       style: { rates: { win_rate: 0.21, deal_in_rate: 0.13, riichi_rate: 0.19, meld_rate: 0.26 } },
     },
+    { label: "Unrated", appearances: 0, pl_elo: null, pl_elo_ci_low: null, pl_elo_ci_high: null },
   ],
 };
+
+const DEMO_RUNS = {
+  "offline-run": { kind: "offline", models: ["RiichiLM-1M"], report: OFFLINE_REPORT },
+  "paired-run": { kind: "paired", models: ["Cand-RL", "Base-1M"], report: PAIRED_REPORT },
+  "ladder-run": { kind: "ladder", models: ["Cand-RL", "Base-1M"], report: LADDER_REPORT },
+};
+
+async function mockRuns(page: Page, runs: Record<string, {
+  kind: string; models: string[]; report: Record<string, unknown>;
+}> = DEMO_RUNS) {
+  const mtime = 1700000300;
+  await page.route("**/api/bench/runs", (route) => route.fulfill({ json: {
+    bench_root: "outputs/bench", exists: true, errors: [],
+    runs: Object.entries(runs).map(([id, { kind, models, report }]) => ({
+      run_id: id, title: id, kind, schema: report.schema, mtime, models,
+      strength_claim: report.strength_claim ?? null, highlights: {}, has_markdown: false,
+    })),
+  } }));
+  await page.route("**/api/bench/runs/*", (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").pop()!;
+    const { kind, report } = runs[id];
+    return route.fulfill({ json: { run_id: id, kind, schema: report.schema, mtime, report, markdown: null } });
+  });
+}
+
+async function openBench(page: Page) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "评测基准" }).click();
+}
 
 test("bench workbench lists reports, switches views, and renders radar/CI/Elo charts", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-
-  await page.route("**/api/bench/runs", (route) =>
-    route.fulfill({
-      json: {
-        bench_root: "outputs/bench",
-        exists: true,
-        errors: [],
-        runs: [
-          {
-            run_id: "offline-run",
-            kind: "offline",
-            schema: "mahjong-bench-offline/1",
-            title: "offline-run",
-            mtime: 1700000300,
-            models: ["RiichiLM-1M"],
-            strength_claim: null,
-            highlights: {},
-            has_markdown: false,
-          },
-          {
-            run_id: "paired-run",
-            kind: "paired",
-            schema: "mahjong-bench-paired/1",
-            title: "paired-run",
-            mtime: 1700000200,
-            models: ["Cand-RL", "Base-1M"],
-            strength_claim: true,
-            highlights: {},
-            has_markdown: false,
-          },
-          {
-            run_id: "ladder-run",
-            kind: "ladder",
-            schema: "mahjong-bench-ladder/1",
-            title: "ladder-run",
-            mtime: 1700000100,
-            models: ["Cand-RL", "Base-1M"],
-            strength_claim: null,
-            highlights: {},
-            has_markdown: false,
-          },
-        ],
-      },
-    }),
-  );
-
-  await page.route("**/api/bench/runs/*", (route) => {
-    const url = route.request().url();
-    if (url.endsWith("offline-run")) {
-      return route.fulfill({
-        json: { run_id: "offline-run", kind: "offline", schema: "mahjong-bench-offline/1", mtime: 1700000300, report: OFFLINE_REPORT, markdown: null },
-      });
-    }
-    if (url.endsWith("paired-run")) {
-      return route.fulfill({
-        json: { run_id: "paired-run", kind: "paired", schema: "mahjong-bench-paired/1", mtime: 1700000200, report: PAIRED_REPORT, markdown: null },
-      });
-    }
-    return route.fulfill({
-      json: { run_id: "ladder-run", kind: "ladder", schema: "mahjong-bench-ladder/1", mtime: 1700000100, report: LADDER_REPORT, markdown: null },
-    });
-  });
-
-  await page.goto("/");
-  await page.getByRole("button", { name: "评测基准" }).click();
+  await mockRuns(page);
+  await openBench(page);
   await expect(page.locator(".bench-page")).toBeVisible();
   await expect(page.locator(".bench-radar-svg")).toBeVisible();
   await expect(page.locator(".bench-tag-pill")).toContainText("High-Efficiency");
@@ -155,11 +123,100 @@ test("bench workbench lists reports, switches views, and renders radar/CI/Elo ch
   await page.getByRole("button", { name: /paired-run/ }).click();
   await expect(page.locator(".bench-claim-badge.is-claim")).toBeVisible();
   await expect(page.locator(".bench-ci-svg")).toBeVisible();
+  const interval = page.getByRole("img", { name: /顺位效用 ΔU.*95% 置信区间 \[0\.08, 0\.34\]/ });
+  await expect(interval.locator("circle")).toBeVisible();
+  await expect(interval.locator("line")).toHaveCount(3);
 
   await page.getByRole("button", { name: /ladder-run/ }).click();
   await expect(page.locator(".bench-elo-svg")).toBeVisible();
   await expect(page.locator(".bench-table")).toContainText("1568.5");
+  const eloChart = page.getByRole("group", { name: "Plackett-Luce Elo 95% 置信区间图" });
+  const eloInterval = eloChart.getByRole("img", { name: /Cand-RL.*95% 置信区间 \[1532, 1605\]/ });
+  await expect(eloInterval.locator("circle")).toBeVisible();
+  await expect(eloInterval.locator("line")).toHaveCount(3);
+  const eloPoint = eloChart.getByRole("img", { name: /Base-1M.*1500\.0.*95% 置信区间不可用/ });
+  await expect(eloPoint.locator("circle")).toBeVisible();
+  await expect(eloPoint.locator("line")).toHaveCount(0);
+  const missingElo = eloChart.getByRole("img", { name: /Unrated.*无可用估计值/ });
+  await expect(missingElo.getByText("无可用估计值", { exact: true })).toBeVisible();
+  await expect(missingElo.locator("circle, line")).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+for (const [groups, mean] of [[0, null], [1, 0.0]] as const) {
+  test(`paired chart with ${groups} complete groups`, async ({ page }) => {
+    const report = {
+      ...PAIRED_REPORT, completed_groups: groups, strength_claim: false,
+      paired_statistics: { rank_utility_delta: { mean, ci_low: null, ci_high: null } },
+    };
+    await mockRuns(page, { "paired-run": { ...DEMO_RUNS["paired-run"], report } });
+    await openBench(page);
+    const row = page.getByRole("img", { name: /顺位效用 ΔU/ });
+    if (mean === null) {
+      await expect(row.getByText("无可用估计值", { exact: true })).toBeVisible();
+      await expect(row.locator("circle")).toHaveCount(0);
+    } else {
+      await expect(row.getByText("+0.000", { exact: true })).toBeVisible();
+      await expect(row).toHaveAccessibleName(/95% 置信区间不可用/);
+      await expect(row.locator("circle")).toBeVisible();
+    }
+    await expect(row.locator("line")).toHaveCount(0);
+  });
+}
+
+test("a late response cannot replace a newer detail or its JSON export", async ({ page }) => {
+  await mockRuns(page);
+  let hold!: (route: Route) => void;
+  const firstRequest = new Promise<Route>((resolve) => { hold = resolve; });
+  await page.route("**/api/bench/runs/paired-run", hold, { times: 1 });
+  await openBench(page);
+  await expect(page.getByRole("heading", { name: "offline-run" })).toBeVisible();
+  const exportButton = page.getByRole("button", { name: "导出报告 JSON" });
+  const paired = page.getByRole("button", { name: /paired-run/ });
+  await paired.click();
+  const delayed = await firstRequest;
+  await expect(exportButton).toHaveCount(0);
+  await expect(page.locator(".bench-main h2, .bench-main svg")).toHaveCount(0);
+
+  await page.getByRole("button", { name: /ladder-run/ }).click();
+  await expect(page.getByRole("heading", { name: "ladder-run" })).toBeVisible();
+  await paired.click();
+  await expect(page.getByRole("heading", { name: "paired-run" })).toBeVisible();
+  const finished = page.waitForEvent("requestfinished", (req) => req === delayed.request());
+  await delayed.fulfill({ json: {
+    run_id: "paired-run", kind: "paired", schema: PAIRED_REPORT.schema, mtime: 0, markdown: null,
+    report: { ...PAIRED_REPORT, candidate: { label: "Superseded" }, paired_statistics: {} },
+  } });
+  await finished;
+  const downloadEvent = page.waitForEvent("download");
+  await exportButton.click();
+  const download = await downloadEvent;
+  expect(download.suggestedFilename()).toBe("paired-run.json");
+  expect(JSON.parse(await readFile((await download.path())!, "utf8"))).toEqual(PAIRED_REPORT);
+  await expect(page.getByRole("heading", { name: /Cand-RL vs Base-1M/ })).toBeVisible();
+  await expect(page.getByRole("img", { name: /顺位效用 ΔU/ }).locator("circle")).toBeVisible();
+});
+
+test("filter changes select a visible run and clear detail on failure or an empty category", async ({ page }) => {
+  await mockRuns(page);
+  await page.route("**/api/bench/runs/paired-run", (route) =>
+    route.fulfill({ status: 500, json: { error: "Report read failed" } }));
+  await openBench(page);
+  await expect(page.getByRole("heading", { name: "offline-run" })).toBeVisible();
+  await page.getByRole("button", { name: "天梯排行", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "ladder-run" })).toBeVisible();
+
+  await page.getByRole("button", { name: "复式配对", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("Report read failed");
+  await expect(page.locator(".bench-main h2, .bench-main svg")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "导出报告 JSON" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "离线风格", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "offline-run" })).toBeVisible();
+  await page.getByRole("button", { name: "牌效基准", exact: true }).click();
+  await expect(page.getByText("当前类别暂无报告。")).toBeVisible();
+  await expect(page.locator(".bench-run-card, .bench-main h2, .bench-main svg")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "导出报告 JSON" })).toHaveCount(0);
 });
 
 test("bench workbench handles empty report directory gracefully", async ({ page }) => {

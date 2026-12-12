@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 const SAMPLE_MJAI = [
   '{"type":"start_game","names":["0","1","2","3"],"id":0}',
@@ -240,10 +240,7 @@ test("MJAI bot option group renders and can be selected in setup", async ({ page
   await expect(page.locator(".opponent-note").first()).toContainText("外部麻将 AI · Mortal v4");
 });
 
-test("review page imports MJAI, polls report, and filters decisions by round", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-
+async function startReviewFromLobby(page: Page) {
   await page.route("**/api/catalog", (route) =>
     route.fulfill({
       json: {
@@ -274,6 +271,16 @@ test("review page imports MJAI, polls report, and filters decisions by round", a
       },
     }),
   );
+  await page.goto("/");
+  await page.getByRole("button", { name: "牌谱复盘" }).click();
+  await expect(page.locator(".review-page")).toBeVisible();
+  await page.locator("#review-mjai-textarea").fill(SAMPLE_MJAI);
+  await page.getByRole("button", { name: "开始复盘分析" }).click();
+}
+
+test("review page imports MJAI, polls report, and filters decisions by round", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
 
   let statusCalls = 0;
   await page.route("**/api/review/start", (route) =>
@@ -305,11 +312,7 @@ test("review page imports MJAI, polls report, and filters decisions by round", a
     });
   });
 
-  await page.goto("/");
-  await page.getByRole("button", { name: "牌谱复盘" }).click();
-  await expect(page.locator(".review-page")).toBeVisible();
-  await page.locator("#review-mjai-textarea").fill(SAMPLE_MJAI);
-  await page.getByRole("button", { name: "开始复盘分析" }).click();
+  await startReviewFromLobby(page);
 
   await expect(page.locator(".review-summary-strip")).toBeVisible({ timeout: 10000 });
   await expect(page.locator(".review-kpi")).toHaveCount(7);
@@ -330,6 +333,77 @@ test("review page imports MJAI, polls report, and filters decisions by round", a
   expect(errors).toEqual([]);
 });
 
+test("a late status from a cancelled review cannot replace its successor", async ({ page }) => {
+  let starts = 0;
+  const cancelled: string[] = [];
+  await page.route("**/api/review/start", (route) =>
+    route.fulfill({ json: { job_id: ++starts === 1 ? "job-A" : "job-B", status: "running" } }),
+  );
+  await page.route("**/api/review/cancel", (route) => {
+    const { job_id } = route.request().postDataJSON();
+    cancelled.push(job_id);
+    return route.fulfill({ json: { job_id, status: "cancelled" } });
+  });
+  let holdA: (route: Route) => void;
+  const pendingA = new Promise<Route>((resolve) => { holdA = resolve; });
+  await page.route("**/api/review/status**", (route) => {
+    const job_id = new URL(route.request().url()).searchParams.get("job_id");
+    if (job_id === "job-A") {
+      holdA(route);
+      return;
+    }
+    return route.fulfill({
+      json: { job_id, status: "running", progress_done: 7, progress_total: 10, report: null, error: null },
+    });
+  });
+
+  await startReviewFromLobby(page);
+  const oldStatus = await pendingA;
+  const cancel = page.getByRole("button", { name: "取消分析" });
+  await cancel.click();
+  await page.getByRole("button", { name: "开始复盘分析" }).click();
+  await expect(page.locator(".review-progress")).toContainText("7 / 10");
+
+  const delivered = page.waitForEvent("requestfinished", (req) => req.url() === oldStatus.request().url());
+  await oldStatus.fulfill({
+    json: { job_id: "job-A", status: "done", report: MOCK_REPORT, progress_done: 3, progress_total: 3, error: null },
+  });
+  await delivered;
+  await cancel.click();
+  await expect(page.getByRole("button", { name: "开始复盘分析" })).toBeEnabled();
+  expect(cancelled).toEqual(["job-A", "job-B"]);
+  await expect(page.locator(".review-report")).toHaveCount(0);
+});
+
+test("keyboard navigation keeps the selected decision in view in a long replay", async ({ page }) => {
+  const decisions = Array.from({ length: 32 }, (_, index) => ({
+    ...MOCK_REPORT.decisions[0], decision_index: index, step_in_round: index + 1,
+  }));
+  await page.route("**/api/review/start", (route) =>
+    route.fulfill({ json: { job_id: "long-review", status: "running" } }),
+  );
+  await page.route("**/api/review/status**", (route) =>
+    route.fulfill({ json: {
+      job_id: "long-review", status: "done", report: { ...MOCK_REPORT, decisions },
+      progress_done: decisions.length, progress_total: decisions.length, error: null,
+    } }),
+  );
+  await startReviewFromLobby(page);
+  const rows = page.getByRole("listbox").getByRole("option");
+  await expect(rows).toHaveCount(decisions.length);
+
+  for (let i = 0; i < 20; i++) await page.keyboard.press("j");
+  await expect(rows.nth(20)).toHaveAttribute("aria-selected", "true");
+  await expect(rows.nth(20)).toBeInViewport({ ratio: 0.99 });
+  for (let i = 0; i < 19; i++) await page.keyboard.press("k");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(rows.nth(1)).toBeInViewport({ ratio: 0.99 });
+  for (const modifier of ["ctrlKey", "metaKey", "altKey"]) {
+    await page.locator("body").dispatchEvent("keydown", { key: "j", [modifier]: true });
+  }
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+});
+
 test("finished single game shows Export MJAI and Review Match actions and transitions to review", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -342,7 +416,7 @@ test("finished single game shows Export MJAI and Review Match actions and transi
   for (let i = 0; i < 180; i++) {
     if (await page.locator(".result-modal").count()) break;
     const tile = page.locator(".self-hand button:not(:disabled)").first();
-    const pass = page.getByRole("button", { name: "跳过", exact: true });
+    const pass = page.locator("button:not(:disabled)", { hasText: /^跳过$/ }).first();
     if (await tile.count()) {
       await tile.click();
     } else if (await pass.count()) {
@@ -355,7 +429,13 @@ test("finished single game shows Export MJAI and Review Match actions and transi
   await expect(page.getByRole("button", { name: "导出 MJAI" })).toBeVisible();
   await expect(page.getByRole("button", { name: "一键复盘" })).toBeVisible();
 
-  await page.getByRole("button", { name: "一键复盘" }).click();
+  const reviewMatch = page.getByRole("button", { name: "一键复盘" });
+  await page.route("**/api/table/close", (route) =>
+    route.fulfill({ status: 503, json: { error: "close failed" } }), { times: 1 });
+  await reviewMatch.click();
+  await expect(page.getByRole("alert")).toContainText("close failed");
+  await expect(page.locator(".result-modal")).toBeVisible();
+  await reviewMatch.click();
   await expect(page.locator(".review-page")).toBeVisible();
   const content = await page.locator("#review-mjai-textarea").inputValue();
   expect(content).toContain('"type":"start_game"');

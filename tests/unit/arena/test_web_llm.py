@@ -1,5 +1,6 @@
 from dataclasses import asdict
 import json
+from unittest.mock import patch
 import uuid
 
 import pytest
@@ -68,7 +69,10 @@ def test_server_configuration_survives_real_spawn_and_http_choices_return_throug
     try:
         page = uuid.uuid4().hex
         session.init_page(page, session.generation)
-        session.create(page, "create-llm-test", "single", ["llm:test", "random", "random"])
+        # With a random deal, a pon by another seat can skip the LLM's first turn.
+        with patch("mahjong.web.session.secrets") as entropy:
+            entropy.randbits.return_value = 42
+            session.create(page, "create-llm-test", "single", ["llm:test", "random", "random"])
         wait_until(lambda: session.snapshot(page)["state"] != "loading", timeout=30)
         table = session.snapshot(page)
         assert table["state"] == "playing", table

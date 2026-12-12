@@ -1,6 +1,7 @@
 """Ephemeral subprocess manager for Web MJAI paipu review jobs."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 from copy import deepcopy
 import multiprocessing
 from pathlib import Path
@@ -122,38 +123,32 @@ class ReviewManager:
     def __init__(self, session: Any, *, worker_target: Any = _review_worker_main) -> None:
         self._session = session
         self._worker_target = worker_target
-        self._lock = threading.RLock()
         self._job: dict[str, Any] | None = None
         self._proc: multiprocessing.Process | None = None
         self._conn: Any = None
         self._reader: threading.Thread | None = None
 
-    def _stop_locked(self) -> None:
+    def _stop_locked(self, cleanup: ExitStack) -> None:
         proc = self._proc
-        conn = self._conn
-        reader = self._reader
-        self._proc = None
-        self._conn = None
-        self._reader = None
-        if proc is not None:
-            if proc.is_alive():
-                proc.terminate()
+        if proc is None:
+            return
+        if proc.is_alive():
+            proc.terminate()
+        proc.join(timeout=2)
+        if proc.is_alive():
+            proc.kill()
             proc.join(timeout=2)
-            if proc.is_alive():
-                proc.kill()
-                proc.join(timeout=2)
-            proc.close()
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
-        if reader is not None and reader.is_alive() and reader is not threading.current_thread():
-            reader.join(timeout=1)
+        proc.close()
+        # Join this job's reader after releasing the session lock, then close its pipe.
+        cleanup.callback(self._conn.close)
+        cleanup.callback(self._reader.join)
+        self._proc = self._conn = self._reader = None
 
-    def stop(self) -> None:
-        with self._lock:
-            self._stop_locked()
+    def stop(self, retired_page: str | None = None) -> None:
+        with ExitStack() as cleanup, self._session.lock:
+            if retired_page is not None and (self._job is None or self._job['page_id'] != retired_page):
+                return
+            self._stop_locked(cleanup)
             self._job = None
 
     def start(
@@ -167,33 +162,32 @@ class ReviewManager:
         mode: Any = 'hanchan',
         top_k: Any = 5,
     ) -> dict[str, Any]:
-        with self._lock:
-            with self._session.lock:
-                self._session._owner(page_id)
-                if not isinstance(mjai_jsonl, str) or not mjai_jsonl.strip():
-                    raise MahjongError('CONFIG_INVALID', '请提供非空的 MJAI JSONL 牌谱内容')
-                if len(mjai_jsonl.encode('utf-8')) > 4 * 1024 * 1024:
-                    raise MahjongError('CONFIG_INVALID', 'MJAI 牌谱大小不能超过 4 MiB')
-                if not isinstance(model_id, str) or not model_id.strip():
-                    raise MahjongError('CONFIG_INVALID', '请选择用于复盘的本地模型')
-                if compare_model_id is not None and (not isinstance(compare_model_id, str)):
-                    raise MahjongError('CONFIG_INVALID', '对比模型 ID 格式无效')
-                if seat not in ('0', '1', '2', '3', 'all'):
-                    raise MahjongError('CONFIG_INVALID', '复盘席位必须为 0..3 或 all')
-                if mode not in ('single', 'tonpuu', 'hanchan'):
-                    raise MahjongError('CONFIG_INVALID', '复盘赛制必须为 single、tonpuu 或 hanchan')
-                if type(top_k) is not int or not 1 <= top_k <= 20:
-                    raise MahjongError('CONFIG_INVALID', 'top_k 必须为 1–20 的整数')
-                model_item = self._session.catalog.resolve(model_id)
-                compare_model_item = (
-                    self._session.catalog.resolve(compare_model_id)
-                    if isinstance(compare_model_id, str) and compare_model_id.strip()
-                    else None
-                )
-                device = self._session.device
-                gpu_memory_gib = self._session.gpu_memory_gib
+        with ExitStack() as cleanup, self._session.lock:
+            self._session._owner(page_id)
+            if not isinstance(mjai_jsonl, str) or not mjai_jsonl.strip():
+                raise MahjongError('CONFIG_INVALID', '请提供非空的 MJAI JSONL 牌谱内容')
+            if len(mjai_jsonl.encode('utf-8')) > 4 * 1024 * 1024:
+                raise MahjongError('CONFIG_INVALID', 'MJAI 牌谱大小不能超过 4 MiB')
+            if not isinstance(model_id, str) or not model_id.strip():
+                raise MahjongError('CONFIG_INVALID', '请选择用于复盘的本地模型')
+            if compare_model_id is not None and (not isinstance(compare_model_id, str)):
+                raise MahjongError('CONFIG_INVALID', '对比模型 ID 格式无效')
+            if seat not in ('0', '1', '2', '3', 'all'):
+                raise MahjongError('CONFIG_INVALID', '复盘席位必须为 0..3 或 all')
+            if mode not in ('single', 'tonpuu', 'hanchan'):
+                raise MahjongError('CONFIG_INVALID', '复盘赛制必须为 single、tonpuu 或 hanchan')
+            if type(top_k) is not int or not 1 <= top_k <= 20:
+                raise MahjongError('CONFIG_INVALID', 'top_k 必须为 1–20 的整数')
+            model_item = self._session.catalog.resolve(model_id)
+            compare_model_item = (
+                self._session.catalog.resolve(compare_model_id)
+                if isinstance(compare_model_id, str) and compare_model_id.strip()
+                else None
+            )
+            device = self._session.device
+            gpu_memory_gib = self._session.gpu_memory_gib
 
-            self._stop_locked()
+            self._stop_locked(cleanup)
             job_id = uuid.uuid4().hex
             job = dict(
                 job_id=job_id,
@@ -236,24 +230,23 @@ class ReviewManager:
                 while True:
                     try:
                         if not parent.poll(0.05):
-                            with self._lock:
-                                if self._job is not job or self._proc is None:
+                            with self._session.lock:
+                                if self._job is not job or job['status'] != 'running':
                                     return
-                                if not self._proc.is_alive():
-                                    if job['status'] == 'running':
-                                        job['status'] = 'failed'
-                                        job['error'] = '复盘进程意外退出，请重试'
+                                if not proc.is_alive():
+                                    job['status'] = 'failed'
+                                    job['error'] = '复盘进程意外退出，请重试'
                                     return
                             continue
                         msg = parent.recv()
                     except (EOFError, BrokenPipeError, OSError):
-                        with self._lock:
+                        with self._session.lock:
                             if self._job is job and job['status'] == 'running':
                                 job['status'] = 'failed'
                                 job['error'] = '复盘进程连接中断，请重试'
                         return
-                    with self._lock:
-                        if self._job is not job:
+                    with self._session.lock:
+                        if self._job is not job or job['status'] != 'running':
                             return
                         kind = msg.get('type')
                         if kind == 'progress':
@@ -274,9 +267,8 @@ class ReviewManager:
             return dict(job_id=job_id, status='running')
 
     def status(self, *, page_id: str | None, job_id: str | None) -> dict[str, Any]:
-        with self._lock:
-            with self._session.lock:
-                self._session._owner(page_id)
+        with self._session.lock:
+            self._session._owner(page_id)
             if self._job is None or self._job['job_id'] != job_id or self._job['page_id'] != page_id:
                 raise MahjongError('STALE_DECISION', '复盘任务不存在或已过期')
             return deepcopy(
@@ -291,11 +283,10 @@ class ReviewManager:
             )
 
     def cancel(self, *, page_id: str | None, job_id: str | None) -> dict[str, Any]:
-        with self._lock:
-            with self._session.lock:
-                self._session._owner(page_id)
+        with ExitStack() as cleanup, self._session.lock:
+            self._session._owner(page_id)
             if self._job is None or self._job['job_id'] != job_id or self._job['page_id'] != page_id:
                 raise MahjongError('STALE_DECISION', '复盘任务不存在或已过期')
-            self._stop_locked()
+            self._stop_locked(cleanup)
             self._job['status'] = 'cancelled'
             return dict(job_id=job_id, status='cancelled')

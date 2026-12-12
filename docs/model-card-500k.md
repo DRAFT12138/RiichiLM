@@ -21,7 +21,7 @@ This checkpoint is a task-specific Riichi Mahjong policy model. It is not a gene
 - **Weight file**: `riichilm-base-500k.pt` (FP32, 409,112,985 bytes / ~390 MiB, with sidecar `riichilm-base-500k.json` and `SHA256SUMS.txt`)
 - **SHA-256**: `1ed015d480b90790cd843c871f8162bbaae3019a408c4a082432b7e5e24a9b86`
 - **Weights license**: **CC-BY-NC-4.0** (codebase remains Apache-2.0)
-- **Open-weight scope**: Open-weight releases are limited to this `500K` base checkpoint and the planned `1M` base checkpoint (`riichilm-base-1m.pt`). Subsequent RL-stage artifacts (RL policy weights and related auxiliary models) are not released as open weights, while RL training and evaluation code remains open source.
+- The two published supervised base checkpoints are this 500K model (`riichilm-base-500k.pt`) and the [1M model](model-card-1m.md) (`riichilm-base-1m.pt`). The RL training and evaluation code is open source.
 
 ## Training volume
 

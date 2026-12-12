@@ -12,7 +12,7 @@ import {
   Tag,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import * as api from "./api";
 import { useI18n, type Translator } from "./i18n";
 import { useLabels } from "./labels";
@@ -181,7 +181,9 @@ export function Review({
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [focusSeat, setFocusSeat] = useState<number | null>(null);
   const [configOpen, setConfigOpen] = useState<boolean>(true);
-  const pollTimer = useRef<number | null>(null);
+  const activeJobId = useRef<string | null>(null);
+  const decisionList = useRef<HTMLDivElement>(null);
+  const pollingJobId = submitting && job?.status === "running" ? job.job_id : null;
 
   useEffect(() => {
     if (initialMjai) {
@@ -201,23 +203,19 @@ export function Review({
   }, [selectableModels, modelId]);
 
 
-  const stopPolling = useCallback(() => {
-    if (pollTimer.current !== null) {
-      window.clearTimeout(pollTimer.current);
-      pollTimer.current = null;
-    }
-  }, []);
-
-  useEffect(() => () => stopPolling(), [stopPolling]);
-
-  const pollStatus = useCallback((jobId: string) => {
-    stopPolling();
+  useEffect(() => {
+    if (!pollingJobId) return;
+    let active = true;
+    let timer: number;
+    const isCurrentJob = () => active && activeJobId.current === pollingJobId;
     const tick = async () => {
       try {
-        const status = await api.reviewStatus(jobId);
+        if (!isCurrentJob()) return;
+        const status = await api.reviewStatus(pollingJobId);
+        if (!isCurrentJob()) return;
         setJob(status);
         if (status.status === "running") {
-          pollTimer.current = window.setTimeout(() => void tick(), 400);
+          timer = window.setTimeout(() => void tick(), 400);
           return;
         }
         setSubmitting(false);
@@ -231,12 +229,17 @@ export function Review({
           setError(status.error || t("复盘分析失败"));
         }
       } catch (e) {
+        if (!isCurrentJob()) return;
         setSubmitting(false);
         setError((e as Error).message);
       }
     };
     void tick();
-  }, [stopPolling, t]);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [pollingJobId, t]);
 
   async function handleFileUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -263,6 +266,7 @@ export function Review({
     }
     setError("");
     setSubmitting(true);
+    setJob(null);
     setReport(null);
     try {
       const started = await api.startReview({
@@ -273,6 +277,7 @@ export function Review({
         mode,
         top_k: 5,
       });
+      activeJobId.current = started.job_id;
       setJob({
         job_id: started.job_id,
         status: "running",
@@ -281,7 +286,6 @@ export function Review({
         error: null,
         report: null,
       });
-      pollStatus(started.job_id);
     } catch (e) {
       setSubmitting(false);
       setError((e as Error).message);
@@ -289,8 +293,8 @@ export function Review({
   }
 
   async function handleCancel() {
-    if (!job?.job_id) return;
-    stopPolling();
+    if (!job || activeJobId.current !== job.job_id) return;
+    activeJobId.current = null;
     try {
       const res = await api.cancelReview(job.job_id);
       setJob((old) => old ? { ...old, status: res.status as ReviewJobStatus["status"] } : null);
@@ -323,16 +327,25 @@ export function Review({
 
   useEffect(() => {
     if (!report || filteredDecisions.length === 0) return;
+    decisionList.current?.children[selectedIndex]?.scrollIntoView({ block: "nearest" });
+  }, [report, filteredDecisions.length, selectedIndex]);
+
+  useLayoutEffect(() => {
+    if (!report || filteredDecisions.length === 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      let delta = 0;
       if (e.key === "ArrowLeft" || e.key === "k" || e.key === "K") {
-        e.preventDefault();
-        setSelectedIndex((i) => Math.max(0, i - 1));
+        delta = -1;
       } else if (e.key === "ArrowRight" || e.key === "j" || e.key === "J") {
-        e.preventDefault();
-        setSelectedIndex((i) => Math.min(filteredDecisions.length - 1, i + 1));
+        delta = 1;
+      } else {
+        return;
       }
+      e.preventDefault();
+      setSelectedIndex((prev) => Math.max(0, Math.min(filteredDecisions.length - 1, prev + delta)));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -723,7 +736,7 @@ export function Review({
                 </div>
               </div>
 
-              <div className="review-decision-list" role="listbox" aria-label={t("出牌记录")}>
+              <div ref={decisionList} className="review-decision-list" role="listbox" aria-label={t("出牌记录")}>
                 {filteredDecisions.length === 0 ? (
                   <p className="muted">{t("当前筛选条件下没有决策。")}</p>
                 ) : (
