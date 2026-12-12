@@ -135,6 +135,7 @@ for (const locale of ["en-US", "ja-JP"]) {
     await expect(page.locator(".yaku-tags")).toContainText(english ? "Red dora" : "赤ドラ");
     await expect(page.locator(".result-footnote")).toContainText(english ? "Unclaimed riichi sticks: 2 (2000 points)" : "未回収の供託：2本（2000点）");
     await expect(page.locator(".winner-hand .tile").first()).toHaveAttribute("title", english ? "Red 5 pin" : "赤五筒");
+    await expect(page.locator(".winner-hand .tile").first()).toHaveAttribute("aria-description", english ? "Red 5 pin · Dora" : "赤五筒 · ドラ");
     await context.close();
   });
 }

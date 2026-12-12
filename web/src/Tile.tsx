@@ -1,4 +1,5 @@
-import type { PointerEventHandler } from "react";
+import { createContext, useContext, type PointerEventHandler } from "react";
+import { normalizeTileKind } from "./mahjong";
 import { useI18n, type Translator } from "./i18n";
 
 const artwork = import.meta.glob<string>("./assets/tiles/*.svg", {
@@ -37,6 +38,9 @@ export const tileName = (tile: string | undefined, t: Translator, locale: string
     suit: t({ m: "万", p: "筒", s: "索" }[suit]!),
   });
 };
+// Only face-up tiles participating in the table preview can match.
+export const TilePreview = createContext<string | null>(null);
+
 export function Tile({
   tile,
   small = false,
@@ -71,9 +75,12 @@ export function Tile({
   dragOffsetY?: number;
 }) {
   const { t, locale } = useI18n();
+  const preview = useContext(TilePreview);
+  const matching = onPreview && !back && tile && preview === normalizeTileKind(tile);
   const className = [
     "tile",
     small && "small",
+    matching && "matching-tile",
     back && "back",
     dora && !back && "dora",
     sideways && "sideways",
@@ -95,6 +102,7 @@ export function Tile({
         alt=""
         draggable={false}
       />
+      {!back && dora && <span className="tile-dora-glint" aria-hidden="true" />}
       {!back && tile && (
         <img
           className="tile-face"
@@ -103,19 +111,20 @@ export function Tile({
           draggable={false}
         />
       )}
-      {!back && dora && <span className="tile-dora-glint" aria-hidden="true" />}
       {!back && tenpai && <span className="tile-tenpai-dot" aria-hidden="true" />}
     </>
   );
   const label = back ? t("暗牌") : onClick ? t("打出 {tile}", { tile: tile || "" }) : tile;
+  const name = tileName(tile, t, locale);
+  const description = dora && !back ? name + " · " + t("宝牌") : name;
   return onClick ? (
     <button
       type="button"
       className={className}
       style={dragOffsetY < -4 ? { transform: `translateY(${dragOffsetY}px)` } : undefined}
       aria-label={label}
-      aria-description={tileName(tile, t, locale)}
-      title={tileName(tile, t, locale)}
+      aria-description={description}
+      title={name}
       disabled={disabled}
       onClick={onClick}
       onPointerDown={onPointerDown}
@@ -130,8 +139,8 @@ export function Tile({
     <span
       className={className}
       aria-label={label}
-      aria-description={back ? undefined : tileName(tile, t, locale)}
-      title={back ? undefined : tileName(tile, t, locale)}
+      aria-description={back ? undefined : description}
+      title={back ? undefined : name}
       onPointerEnter={!back && tile && onPreview ? () => onPreview(tile) : undefined}
       onPointerLeave={!back && tile && onPreview ? () => onPreview(null) : undefined}
     >

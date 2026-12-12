@@ -8,7 +8,7 @@ import { Game } from "./Game";
 import { Review } from "./Review";
 import { Bench } from "./Bench";
 import { chooseCharacter, randomCast } from "./cast";
-import { SoundControl } from "./sound";
+import { SoundControl, useArenaAudio } from "./sound";
 const invalidPage = (error: unknown) => error instanceof api.ApiError &&
   (error.status === 403 || (error.status === 409 && error.code === "STALE_DECISION" && error.message === "页面已失效，请刷新并重新开局"));
 export function App() {
@@ -37,6 +37,7 @@ export function App() {
     }),
     [createUncertain, setCreateUncertain] = useState(false),
     [sessionInvalid, setSessionInvalid] = useState(false);
+  useArenaAudio(table, view === "lobby");
   const active = useRef<string | null>(null),
     locked = useRef(false),
     pollError = useRef(false),

@@ -21,10 +21,10 @@ import {
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Candidate, Meld, Player, Table, SpectatorControl, Winner } from "./types";
 import { useLabels } from "./labels";
-import { Tile, tileName } from "./Tile";
+import { Tile, TilePreview, tileName } from "./Tile";
 import type { Cast } from "./cast";
 import { characterNames } from "./cast";
-import { SoundControl, toggleSound, useTableSound } from "./sound";
+import { SoundControl, playCue, toggleSound, useTableSound } from "./sound";
 import {
   computeCurrentWaits,
   computeDiscardWaits,
@@ -36,7 +36,9 @@ import {
 } from "./mahjong";
 
 type DiscardMode = "single" | "double";
-type AiPace = "standard" | "fast" | "instant";
+const paceLabels = { slow: "慢速", standard: "标准", fast: "快速", instant: "极速" } as const;
+type AiPace = keyof typeof paceLabels;
+const spectatorIntervals = [2.5, 1.5, 0.75, 0.25];
 
 interface ReplayStep {
   seat: number;
@@ -44,20 +46,7 @@ interface ReplayStep {
   tsumogiri: boolean;
   riichi: boolean;
   seq?: number;
-}
-
-interface ActiveDiscardCue {
-  id: number;
-  seat: number;
-  riverIndex: number;
-  tsumogiri: boolean;
-  riichi: boolean;
-}
-
-interface ReplayState {
-  targetTable: Table;
-  steps: ReplayStep[];
-  shownCount: number;
+  afterCall: boolean;
 }
 
 function buildOpponentDiscardSteps(prev: Table, next: Table, viewer: number): ReplayStep[] {
@@ -74,6 +63,8 @@ function buildOpponentDiscardSteps(prev: Table, next: Table, viewer: number): Re
         tsumogiri: r.tsumogiri,
         riichi: r.riichi,
         seq: r.seq,
+        afterCall: idx === oldLen && p.melds.slice(oldP?.melds.length ?? 0)
+          .some(m => m.name === "MELD_CHI" || m.name === "MELD_PON"),
       });
     }
   }
@@ -92,23 +83,38 @@ function buildOpponentDiscardSteps(prev: Table, next: Table, viewer: number): Re
   return tagged.map((entry) => entry.step);
 }
 
-function pickTedashiSlot(roundId: number, seat: number, riverIndex: number, handCount: number): number {
-  if (handCount <= 2) return 0;
-  const min = Math.max(1, Math.floor(handCount * 0.2));
-  const max = Math.max(min, Math.min(handCount - 2, Math.floor(handCount * 0.8)));
-  const span = max - min + 1;
-  const hash = ((roundId + 1) * 97 + (seat + 1) * 31 + (riverIndex + 1) * 17) >>> 0;
-  return min + (hash % span);
+/** The source flag is public. The gap within a concealed hand is purely
+ * illustrative and stays fixed for this discard, including across polls. */
+function ConcealedHand({ count, step }: { count: number; step: ReplayStep | null }) {
+  const [fraction] = useState(Math.random);
+  const hasDraw = step ? !step.afterCall : count % 3 === 2;
+  const size = step ? count + 1 : count;
+  const cut = step?.tsumogiri ? count : Math.floor(fraction * count);
+  return (
+    <div className="opponent-hand">
+      {Array.from({ length: size }, (_, i) => {
+        const drawn = hasDraw && i === size - 1;
+        const leaving = step && i === cut;
+        const moving = step && i > cut;
+        return (
+          <span key={i} className={[
+            "opponent-hand-slot",
+            drawn && "separated-draw",
+            (drawn || (step && i === count)) && "extra-slot",
+            leaving && (step.tsumogiri ? "is-tsumogiri-out" : "is-tedashi-out"),
+            moving && "closing-gap",
+          ].filter(Boolean).join(" ")}>
+            <Tile small back />
+          </span>
+        );
+      })}
+    </div>
+  );
 }
 
 function stepDelayMs(step: ReplayStep, pace: AiPace): number {
-  if (pace === "instant") return 0;
-  if (pace === "fast") {
-    const base = step.tsumogiri ? 175 : 230;
-    return base + (step.riichi ? 80 : 0) + Math.round(Math.random() * 55);
-  }
-  const base = step.tsumogiri ? 360 : 460;
-  return base + (step.riichi ? 150 : 0) + Math.round(Math.random() * 120);
+  const delay = { slow: 1700, standard: 1050, fast: 480, instant: 0 }[pace];
+  return delay && step.riichi ? delay + 350 : delay;
 }
 
 function readPref<T extends string>(key: string, fallback: T, valid: readonly T[]): T {
@@ -254,7 +260,7 @@ function Opponent({
   viewerScore: number;
   showScoreDiff: boolean;
   scoreDelta?: number;
-  activeDiscard: ActiveDiscardCue | null;
+  activeDiscard: ReplayStep | null;
   onPreview: (tile: string | null) => void;
 }) {
   const { t, locale } = useI18n();
@@ -270,15 +276,6 @@ function Opponent({
         ? "score-behind"
         : ""
     : "";
-
-  const animatedSlot =
-    isActing && player.hand_count > 0
-      ? activeDiscard.tsumogiri
-        ? position === 2
-          ? 0
-          : player.hand_count - 1
-        : pickTedashiSlot(table.round_id, player.seat, activeDiscard.riverIndex, player.hand_count)
-      : -1;
 
   return (
     <>
@@ -296,15 +293,6 @@ function Opponent({
           <b className={diffClass}>{formattedScore}</b>
           {player.dealer && <span className="dealer-label">{t("庄家")}</span>}
           {player.riichi && <span className="riichi-badge">{t("立直")}</span>}
-          {isActing && (
-            <span
-              key={activeDiscard.id}
-              className={`discard-type-badge ${activeDiscard.tsumogiri ? "is-tsumogiri" : "is-tedashi"}`}
-              aria-hidden="true"
-            >
-              {t(activeDiscard.tsumogiri ? "摸切" : "手切")}
-            </span>
-          )}
           {!!scoreDelta && (
             <span className={`score-delta-pop ${scoreDelta > 0 ? "is-gain" : "is-loss"}`} aria-hidden="true">
               {scoreDelta > 0 ? `+${scoreDelta.toLocaleString(locale)}` : scoreDelta.toLocaleString(locale)}
@@ -312,28 +300,17 @@ function Opponent({
           )}
         </div>
         <div className="opponent-tiles">
-          <div className="opponent-hand">
-            {Array.from({ length: player.hand_count }, (_, i) => {
-              const isSlot = i === animatedSlot;
-              if (isSlot) {
-                return (
-                  <span
-                    key={`${i}-${activeDiscard!.id}`}
-                    className={`opponent-hand-slot ${activeDiscard!.tsumogiri ? "is-tsumogiri-out" : "is-tedashi-out"}`}
-                  >
-                    <Tile small back />
-                  </span>
-                );
-              }
-              return <Tile key={i} small back />;
-            })}
-          </div>
+          <ConcealedHand
+            key={isActing ? activeDiscard.riverIndex : "rest"}
+            count={isActing ? Math.min(player.hand_count, 13 - player.melds.length * 3) : player.hand_count}
+            step={isActing ? activeDiscard : null}
+          />
           <Melds player={player} position={position} labels={labels} doraSet={doraSet} onPreview={onPreview} />
         </div>
       </div>
       {position !== 2 && (
         <div
-          className={`compact-seat-score score-${position} ${active ? "thinking" : ""} ${player.riichi ? "in-riichi" : ""}`}
+          className={`compact-seat-score score-${position} ${isActing ? "is-acting" : ""} ${active ? "thinking" : ""} ${player.riichi ? "in-riichi" : ""}`}
           data-seat={player.seat}
         >
           <span>
@@ -358,19 +335,21 @@ function Opponent({
 
 function River({
   player,
-  selectedTile,
+  doraSet,
   trigger,
   lastDiscardSeat,
   newTileIdx,
+  arriving,
   position,
   labels,
   onPreview,
 }: {
   player: Player;
-  selectedTile: string | null;
+  doraSet: Set<string>;
   trigger: Table["response_trigger"];
   lastDiscardSeat: number | null;
   newTileIdx: number | null;
+  arriving: number | null;
   position: number;
   labels: string[];
   onPreview: (tile: string | null) => void;
@@ -396,21 +375,16 @@ function River({
             className={[
               r.riichi && "sideways",
               r.called && "called",
-              r.tsumogiri && !r.called && "tsumogiri",
               isLast && "last-discard",
               isResponse && "response-tile",
-              isNew && "is-new-tile",
-              isNew && (r.tsumogiri ? "is-tsumogiri-drop" : "is-tedashi-drop"),
-              !r.called &&
-                selectedTile !== null &&
-                normalizeTileKind(r.tile) === selectedTile &&
-                "matching-tile",
+              arriving === i ? "arriving" : isNew && "is-new-tile",
             ]
               .filter(Boolean)
               .join(" ")}
             key={i}
           >
-            <Tile tile={r.tile} small onPreview={r.called ? undefined : onPreview} isNew={isNew} />
+            <Tile tile={r.tile} small dora={!r.called && isDoraTile(r.tile, doraSet)}
+              onPreview={r.called ? undefined : onPreview} isNew={isNew && arriving !== i} />
             {isLast && <span className="last-discard-marker" aria-hidden="true" />}
           </span>
         );
@@ -532,13 +506,12 @@ export function Game({
     readBoolPref("riichilm.reducedMotion", false),
   );
   const [aiPace, setAiPace] = useState<AiPace>(() =>
-    readPref("riichilm.aiPace", "standard", ["standard", "fast", "instant"] as const),
+    readPref("riichilm.aiPace", "standard", ["slow", "standard", "fast", "instant"] as const),
   );
 
   // Step-by-step opponent discard presentation state (human play only)
   const [lastSyncedTable, setLastSyncedTable] = useState<Table>(table);
-  const [replay, setReplay] = useState<ReplayState | null>(null);
-  const [singleDiscardCue, setSingleDiscardCue] = useState<ActiveDiscardCue | null>(null);
+  const [queue, setQueue] = useState<ReplayStep[]>([]);
 
   // Quick auto-toggles (human play only)
   const [autoNoCall, setAutoNoCall] = useState(false);
@@ -595,23 +568,12 @@ export function Game({
   const updateReducedMotion = (val: boolean) => {
     setReducedMotion(val);
     writePref("riichilm.reducedMotion", String(val));
-    if (val) {
-      setReplay(null);
-      setSingleDiscardCue(null);
-    }
   };
   const updateAiPace = (pace: AiPace) => {
     setAiPace(pace);
     writePref("riichilm.aiPace", pace);
-    if (pace === "instant") {
-      setReplay(null);
-      setSingleDiscardCue(null);
-    }
+    if (pace === "instant") setQueue([]);
   };
-  const flushReplay = useCallback(() => {
-    setReplay(null);
-    setSingleDiscardCue(null);
-  }, []);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -666,89 +628,39 @@ export function Game({
 
   const viewer = table.viewer ?? 0;
 
-  // Synchronously detect burst opponent discards before paint so multiple AI turns
-  // never flash onto the board in a single frame.
+  // Keep the visible discard at the front. A later poll may add more steps
+  // while the first is still on screen. It must not restart its timer or
+  // expose the final human decision before the triggering tile appears.
   if (table !== lastSyncedTable) {
     setLastSyncedTable(table);
-    const canAnimateOpponents =
-      !table.spectator &&
-      table.state === "playing" &&
-      lastSyncedTable.state === "playing" &&
-      lastSyncedTable.table_id === table.table_id &&
-      lastSyncedTable.round_id === table.round_id &&
-      !reducedMotion &&
-      aiPace !== "instant";
-    if (canAnimateOpponents) {
-      const steps = buildOpponentDiscardSteps(lastSyncedTable, table, viewer);
-      if (steps.length >= 2) {
-        setReplay({ targetTable: table, steps, shownCount: 1 });
-        setSingleDiscardCue(null);
-      } else if (steps.length === 1) {
-        setReplay(null);
-        setSingleDiscardCue({
-          id: table.view_version * 100,
-          ...steps[0],
-        });
-      } else if (replay && replay.targetTable.revision !== table.revision) {
-        setReplay(null);
-      }
+    if (table.state !== "playing" || lastSyncedTable.state !== "playing" ||
+        table.table_id !== lastSyncedTable.table_id || table.round_id !== lastSyncedTable.round_id ||
+        table.viewer !== lastSyncedTable.viewer || (!table.spectator && aiPace === "instant")) {
+      if (queue.length) setQueue([]);
     } else {
-      if (replay) setReplay(null);
-      if (singleDiscardCue) setSingleDiscardCue(null);
+      const steps = buildOpponentDiscardSteps(lastSyncedTable, table, viewer);
+      // Spectator playback is already paced by the worker and can be stepped.
+      if (steps.length) setQueue(table.spectator ? steps.slice(-1) : [...queue, ...steps]);
     }
   }
 
-  const isReplaying = Boolean(
-    replay &&
-      replay.targetTable === table &&
-      table.state === "playing" &&
-      !table.spectator &&
-      !reducedMotion &&
-      aiPace !== "instant",
-  );
-
+  const activeDiscard = queue[0] ?? null;
+  const isReplaying = Boolean(activeDiscard && !table.spectator);
+  const discardMs = !activeDiscard ? 0 : table.spectator
+    ? Math.min(1200, (table.playback_interval ?? 1.5) * 900)
+    : stepDelayMs(activeDiscard, aiPace);
+  const animateDiscard = !!activeDiscard && !reducedMotion && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   useEffect(() => {
-    if (!isReplaying || !replay) return;
-    if (replay.shownCount < replay.steps.length) {
-      const curStep = replay.steps[replay.shownCount - 1];
-      const delay = stepDelayMs(curStep, aiPace);
-      const timer = window.setTimeout(() => {
-        setReplay((prev) =>
-          prev && prev.targetTable === replay.targetTable
-            ? { ...prev, shownCount: prev.shownCount + 1 }
-            : prev,
-        );
-      }, delay);
-      return () => window.clearTimeout(timer);
-    }
-    const settleDelay = aiPace === "fast" ? 120 : 240;
+    if (!activeDiscard) return;
     const timer = window.setTimeout(() => {
-      setReplay((prev) => (prev && prev.targetTable === replay.targetTable ? null : prev));
-    }, settleDelay);
+      setQueue((steps) => steps[0] === activeDiscard ? steps.slice(1) : steps);
+    }, discardMs);
     return () => window.clearTimeout(timer);
-  }, [isReplaying, replay, aiPace]);
-
-  useEffect(() => {
-    if (!singleDiscardCue) return;
-    const timer = window.setTimeout(() => setSingleDiscardCue(null), 680);
-    return () => window.clearTimeout(timer);
-  }, [singleDiscardCue]);
-
-  const activeDiscard: ActiveDiscardCue | null =
-    isReplaying && replay
-      ? {
-          id: replay.targetTable.view_version * 100 + (replay.shownCount - 1),
-          ...replay.steps[replay.shownCount - 1],
-        }
-      : singleDiscardCue;
-
-  const liveDiscardsCount = (table.spectator ? [] : table.candidates || []).filter(
-    (c) => c.kind === "A_DISCARD",
-  ).length;
+  }, [activeDiscard, discardMs]);
 
   const presentedTable = useMemo<Table>(() => {
-    if (!isReplaying || !replay || !table.players) return table;
-    const hiddenSteps = replay.steps.slice(replay.shownCount);
+    if (!isReplaying || !table.players) return table;
+    const hiddenSteps = queue.slice(1);
     const hiddenCount: Record<number, number> = {};
     const hiddenRiichi = new Set<number>();
     for (const step of hiddenSteps) {
@@ -757,12 +669,8 @@ export function Game({
     }
     const players = table.players.map((p) => {
       if (p.seat === viewer) {
-        // Visually hold the freshly drawn tile until the final AI finishes discarding
-        // (unless in riichi or response window so single-choice states stay immediate).
-        if (!p.riichi && !table.response_window && liveDiscardsCount > 1 && p.drawn) {
-          return { ...p, drawn: null };
-        }
-        return p;
+        // The human draw follows the last visible opponent discard.
+        return p.drawn ? { ...p, drawn: null } : p;
       }
       const hide = hiddenCount[p.seat] ?? 0;
       if (!hide) return p;
@@ -777,9 +685,10 @@ export function Game({
       players,
       live_remaining: (table.live_remaining ?? 0) + hiddenSteps.length,
     };
-  }, [isReplaying, replay, table, viewer, liveDiscardsCount]);
+  }, [isReplaying, queue, table, viewer]);
 
-  useTableSound(presentedTable);
+  // Match the contact frame of settle-discard in style.css.
+  useTableSound(presentedTable, isReplaying, animateDiscard ? discardMs * 0.52 / 1000 : 0);
 
   // Track last discard, newly dropped tiles, score deltas, and directional cut-ins.
   useEffect(() => {
@@ -939,8 +848,8 @@ export function Game({
 
   const labels = table.spectator ? observerNames : names;
   const position = (seat: number) => (seat - viewer + 4) % 4;
-  const candidates = table.spectator ? [] : table.candidates || [];
-  const busy = pending || table.busy || submitted;
+  const candidates = table.spectator || isReplaying ? [] : table.candidates || [];
+  const busy = pending || table.busy || submitted || isReplaying;
   const own = table.players?.find((p) => p.seat === viewer);
   const discards = candidates.filter((c) => c.kind === "A_DISCARD");
   const special = Array.from(
@@ -966,7 +875,7 @@ export function Game({
   const submit = useCallback(
     async (c: Candidate) => {
       if (busy || submissionLock.current) return;
-      flushReplay();
+      setQueue([]);
       submissionLock.current = true;
       submittedVersion.current = table.view_version;
       setSubmitted(true);
@@ -974,12 +883,14 @@ export function Game({
       setSelectedHand(null);
       setHoveredChoice(null);
       setGroup(null);
-      if (!(await onAction(c))) {
+      if (await onAction(c)) {
+        if (c.kind === "A_PASS") playCue("pass");
+      } else {
         submissionLock.current = false;
         setSubmitted(false);
       }
     },
-    [busy, flushReplay, onAction, table.view_version],
+    [busy, onAction, table.view_version],
   );
 
   // Client-side Tenpai & Wait calculation strictly from visible own hand & melds
@@ -1066,10 +977,14 @@ export function Game({
       }
       if (sessionInvalid || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const focused = document.activeElement;
-      if (
-        document.querySelector('dialog[open], [role="dialog"], [role="menu"], .sound-popover, .choice-panel') ||
-        focused?.closest('input, select, textarea, [contenteditable="true"], [aria-haspopup], .table-tools')
-      ) return;
+      if (document.querySelector('dialog[open], [role="dialog"], [role="menu"], .sound-popover, .choice-panel') ||
+          focused?.closest('input, select, textarea, [contenteditable="true"]')) return;
+      if (event.key.toLowerCase() === "m") {
+        event.preventDefault();
+        if (!event.repeat) toggleSound();
+        return;
+      }
+      if (focused?.closest('[aria-haspopup], .table-tools')) return;
 
       if (event.key === "h" || event.key === "H" || event.key === "?") {
         event.preventDefault();
@@ -1085,11 +1000,6 @@ export function Game({
       if (event.key === "f" || event.key === "F") {
         event.preventDefault();
         void toggleFullscreen();
-        return;
-      }
-      if (event.key === "m" || event.key === "M") {
-        event.preventDefault();
-        toggleSound();
         return;
       }
 
@@ -1135,10 +1045,10 @@ export function Game({
         } else if (event.key === "n" || event.key === "N") {
           setNotesOpen((v) => !v);
         } else if (event.key === "[" || event.key === "]") {
-          const speeds = [1.5, 0.75, 0.25];
-          const cur = table.playback_interval ?? 0.75;
+          const speeds = spectatorIntervals;
+          const cur = table.playback_interval ?? 1.5;
           const idx = speeds.indexOf(cur);
-          const nextIdx = event.key === "[" ? Math.max(0, (idx === -1 ? 1 : idx) - 1) : Math.min(2, (idx === -1 ? 1 : idx) + 1);
+          const nextIdx = event.key === "[" ? Math.max(0, (idx === -1 ? 1 : idx) - 1) : Math.min(speeds.length - 1, (idx === -1 ? 1 : idx) + 1);
           if (!busy) onControl("speed", speeds[nextIdx]);
         }
       }
@@ -1173,11 +1083,10 @@ export function Game({
   const seenCount = selectedTile ? countVisibleTile(table, selectedTile, viewer) : 0;
 
   // Determine active wait list to show in the wait-preview popover
-  const previewWaitSource = activePreviewTile ? normalizeTileKind(activePreviewTile) : null;
   const previewCandidateWaits = useMemo(() => {
     if (!showWaitHints || table.spectator || !own) return null;
-    if (previewWaitSource && discardWaits.has(previewWaitSource)) {
-      const waits = discardWaits.get(previewWaitSource)!;
+    if (selectedTile && discardWaits.has(selectedTile)) {
+      const waits = discardWaits.get(selectedTile)!;
       return {
         waits,
         furiten: isFuriten(waits, own.river),
@@ -1190,7 +1099,7 @@ export function Game({
       };
     }
     return null;
-  }, [showWaitHints, table.spectator, own, previewWaitSource, discardWaits, tenpaiInspect, currentWaits, ownFuritenCurrent]);
+  }, [showWaitHints, table.spectator, own, selectedTile, discardWaits, tenpaiInspect, currentWaits, ownFuritenCurrent]);
 
   // Highlight hand tiles that would be consumed by hovering a multi-choice call option
   const consumedCounts = useMemo(() => {
@@ -1222,6 +1131,7 @@ export function Game({
     const c = findDiscard(tile, drawn);
     if (!c) return;
     if (discardMode === "double" && selectedHand?.key !== key) {
+      playCue("select");
       setSelectedHand({ key, tile });
       setPreview(tile);
       return;
@@ -1281,8 +1191,9 @@ export function Game({
     : [...new Set(table.result?.winners.map((winner) => winner.actor) ?? [])];
   const featuredSeat = resultSeat != null && resultSeats.includes(resultSeat) ? resultSeat : resultSeats[0];
   const featuredCharacter = featuredSeat == null ? undefined : cast.seats[featuredSeat];
-  const status =
-    table.thinking !== null && table.thinking !== undefined
+  const status = isReplaying
+    ? t("牌局进行中")
+    : table.thinking !== null && table.thinking !== undefined
       ? t("{seat}正在思考", { seat: labels[table.thinking] })
       : table.spectator
         ? table.paused ? t("观战已暂停") : t("AI 对战进行中")
@@ -1342,12 +1253,13 @@ export function Game({
         </div>
       ) : (
         own && (
-          <>
+          <TilePreview value={selectedTile}>
             <div ref={stageRef} className={`game-stage ${table.spectator && notesOpen ? "with-notes" : ""}`}>
               <div className="felt-frame">
                 <div
                   className={`felt-table ${table.spectator ? "spectator-table" : ""} ${riichiFlash ? "riichi-flash" : ""}`}
                   data-motion={reducedMotion ? "reduced" : "standard"}
+                  style={{ "--discard-time": discardMs + "ms" } as React.CSSProperties}
                   onContextMenu={(event) => {
                     if (group || selectedHand) {
                       event.preventDefault();
@@ -1512,27 +1424,12 @@ export function Game({
                         <div className="setting-row">
                           <span>{t("AI 出牌节奏")}</span>
                           <div className="setting-segment" role="group" aria-label={t("AI 出牌节奏")}>
-                            <button
-                              type="button"
-                              aria-pressed={aiPace === "standard"}
-                              onClick={() => updateAiPace("standard")}
-                            >
-                              {t("标准")}
-                            </button>
-                            <button
-                              type="button"
-                              aria-pressed={aiPace === "fast"}
-                              onClick={() => updateAiPace("fast")}
-                            >
-                              {t("快速")}
-                            </button>
-                            <button
-                              type="button"
-                              aria-pressed={aiPace === "instant"}
-                              onClick={() => updateAiPace("instant")}
-                            >
-                              {t("极速")}
-                            </button>
+                            {(Object.keys(paceLabels) as AiPace[]).map((pace) => (
+                              <button key={pace} type="button" aria-pressed={aiPace === pace}
+                                onClick={() => updateAiPace(pace)}>
+                                {t(paceLabels[pace])}
+                              </button>
+                            ))}
                           </div>
                         </div>
                       )}
@@ -1597,9 +1494,11 @@ export function Game({
                       </button>
                       <button className="table-tool" aria-label={t("单步")} title={table.paused ? t("单步") : t("暂停后可单步")} disabled={busy || !table.paused || table.state !== "playing"}
                         onClick={() => onControl("step")}><SkipForward size={17} /></button>
-                      <select aria-label={t("播放速度")} title={t("播放速度")} value={table.playback_interval ?? 0.75} disabled={busy}
+                      <select aria-label={t("播放速度")} title={t("播放速度")} value={table.playback_interval ?? 1.5} disabled={busy}
                         onChange={(e) => onControl("speed", Number(e.target.value))}>
-                        <option value={1.5}>{t("慢速")}</option><option value={0.75}>{t("常速")}</option><option value={0.25}>{t("快速")}</option>
+                        {spectatorIntervals.map((seconds, i) => (
+                          <option key={seconds} value={seconds}>{t(["慢速", "常速", "快速", "极速"][i])}</option>
+                        ))}
                       </select>
                       <button className="table-tool spectator-notes-button" aria-label={t("AI决策说明")} title={t("AI决策说明")} aria-expanded={notesOpen}
                         onClick={() => setNotesOpen(!notesOpen)}><MessageSquareText size={17} /><span>{t("决策说明")}</span></button>
@@ -1727,7 +1626,7 @@ export function Game({
                       viewerScore={own.score}
                       showScoreDiff={showScoreDiff}
                       scoreDelta={scoreDeltas[p.seat]}
-                      activeDiscard={activeDiscard}
+                      activeDiscard={animateDiscard ? activeDiscard : null}
                       onPreview={setPreview}
                     />
                   ))}
@@ -1783,10 +1682,11 @@ export function Game({
                     <River
                       key={p.seat}
                       player={p}
-                      selectedTile={selectedTile}
+                      doraSet={doraSet}
                       trigger={isReplaying ? null : trigger}
                       lastDiscardSeat={lastDiscardSeat}
                       newTileIdx={newRiverTiles[p.seat] ?? null}
+                      arriving={animateDiscard && activeDiscard?.seat === p.seat ? activeDiscard.riverIndex : null}
                       position={position(p.seat)}
                       labels={labels}
                       onPreview={setPreview}
@@ -1794,7 +1694,7 @@ export function Game({
                   ))}
 
                   {/* Bottom-Left: Self Info & Quick Auto-Toggles */}
-                  <div className={`self-info ${own.riichi ? "in-riichi" : ""}`} data-seat={own.seat}>
+                  <div className={`self-info ${turnRelPos === 0 ? "is-turn" : ""} ${own.riichi ? "in-riichi" : ""}`} data-seat={own.seat}>
                     <span className={`seat-wind ${own.dealer ? "is-dealer" : ""}`}>{winds[own.wind]}</span>
                     <span className={`seat-avatar portrait-${cast.seats[own.seat]}`}
                       title={t(characterNames[cast.seats[own.seat]])} aria-hidden="true" />
@@ -1954,7 +1854,7 @@ export function Game({
                         <span>
                           {trigger.kind === "kan" ? t("杠牌 · 可抢杠") : t("打出")}
                         </span>
-                        <Tile tile={trigger.tile} small />
+                        <Tile tile={trigger.tile} small dora={isDoraTile(trigger.tile, doraSet)} onPreview={setPreview} />
                         <span className="response-hint">{t("请选择响应")}</span>
                       </div>
                     )}
@@ -2332,7 +2232,7 @@ export function Game({
                 </section>
               </div>
             )}
-          </>
+          </TilePreview>
         )
       )}
       {exitConfirm && !sessionInvalid && (

@@ -321,6 +321,9 @@ test("review page imports MJAI, polls report, and filters decisions by round", a
   await page.getByRole("button", { name: "疑问手/偏差" }).click();
   await expect(page.locator(".review-decision-item")).toHaveCount(1);
   await expect(page.locator(".review-hand-slot .review-tile-meter")).toHaveCount(14);
+  await expect(page.locator(".review-snapshot-dora .tile")).toHaveAttribute("aria-label", "5m");
+  await expect(page.locator(".review-snapshot-dora .tile")).not.toHaveClass(/dora/);
+  await expect(page.locator(".review-hand-slot .tile.dora")).toHaveAttribute("aria-label", "6m");
   await expect(page.locator(".review-topk-row .tile")).toHaveCount(2);
 
   await page.getByRole("button", { name: "全部", exact: true }).click();
@@ -395,6 +398,10 @@ test("keyboard navigation keeps the selected decision in view in a long replay",
   for (let i = 0; i < 20; i++) await page.keyboard.press("j");
   await expect(rows.nth(20)).toHaveAttribute("aria-selected", "true");
   await expect(rows.nth(20)).toBeInViewport({ ratio: 0.99 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(rows.nth(20)).toBeInViewport({ ratio: 0.99 });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(rows.nth(20)).toBeInViewport({ ratio: 0.99 });
   for (let i = 0; i < 19; i++) await page.keyboard.press("k");
   await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
   await expect(rows.nth(1)).toBeInViewport({ ratio: 0.99 });
@@ -440,4 +447,41 @@ test("finished single game shows Export MJAI and Review Match actions and transi
   const content = await page.locator("#review-mjai-textarea").inputValue();
   expect(content).toContain('"type":"start_game"');
   expect(errors).toEqual([]);
+});
+
+test("review keeps a played draw outside top K distinct from the same tile in hand", async ({ page }) => {
+  const report = structuredClone(MOCK_REPORT);
+  const decision = report.decisions[0];
+  decision.table_snapshot.players[0].drawn = "1m";
+  decision.actual.action = { kind: "A_DISCARD", args: ["TILE_1m", "TSUMOGIRI"] };
+  decision.top_k = [decision.top_k[0]];
+  await page.route("**/api/review/start", (route) =>
+    route.fulfill({ json: { job_id: "review-identity", status: "running" } }),
+  );
+  await page.route("**/api/review/status**", (route) =>
+    route.fulfill({ json: { job_id: "review-identity", status: "done", report } }),
+  );
+  await startReviewFromLobby(page);
+  const hand = page.locator(".review-viewer-hand");
+  await expect(hand.locator(".is-actual-played")).toHaveCount(1);
+  await expect(hand.locator(".is-actual-played")).toHaveClass(/drawn-tile/);
+  await expect(hand.locator(".is-ai-best")).toHaveCount(1);
+  await expect(hand.locator(".is-ai-best")).not.toHaveClass(/drawn-tile/);
+  await expect(hand.locator(".is-actual-played small")).toHaveText("8%");
+  await expect(hand.locator(".is-ai-best small")).toHaveText("72%");
+
+  for (const width of [1440, 970, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const boxes = await hand.locator(".review-hand-slot .tile").evaluateAll((tiles) =>
+      tiles.map((tile) => tile.getBoundingClientRect()));
+    expect(boxes).toHaveLength(14);
+    expect(boxes[13].right).toBeLessThan(width);
+    expect(boxes[0].top).toBeCloseTo(boxes[13].top, 0);
+    for (let i = 1; i < boxes.length; i++) expect(boxes[i].left).toBeGreaterThanOrEqual(boxes[i - 1].right);
+  }
+  await page.locator(".review-scrub").fill("3");
+  await expect(page.getByRole("listbox").getByRole("option", { selected: true })).toContainText("#3");
+  await page.locator(".review-round-pills select").selectOption("0");
+  await expect(page.locator(".review-decision-item")).toHaveCount(2);
+  await expect(page.locator(".review-decision-item").first()).toHaveAttribute("aria-selected", "true");
 });

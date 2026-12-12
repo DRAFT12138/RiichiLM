@@ -33,7 +33,7 @@ class TableEngine:
             config.get("temperature", DEFAULT_INFERENCE_TEMPERATURE),
             config.get("top_p", DEFAULT_INFERENCE_TOP_P),
         )
-        self.viewer, self.paused, self.playback_interval = 0, False, 0.75
+        self.viewer, self.paused, self.playback_interval = 0, False, 1.5
         self.decision_notes, self.pending_notes = deque(maxlen=64), []
         self.decision_timeout = decision_timeout
         self.memory_budget = ModelMemoryBudget(device, gpu_memory_gib)

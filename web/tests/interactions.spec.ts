@@ -736,6 +736,37 @@ test("preview matches red and ordinary tiles; clicking submits once without conf
   await expect(page.getByRole("button", { name: /确认打出/ })).toHaveCount(0);
 });
 
+test("dora and matching tiles stay distinct when the drawn tile lifts at its lower edge", async ({ page }) => {
+  const table = snapshot([discard, { id: "draw", kind: "A_DISCARD", args: ["TILE_5p", "TSUMOGIRI"] }]);
+  table.dora_indicators = ["4p"];
+  for (const player of table.players!) player.river = [];
+  table.players![0].drawn = "5p";
+  table.players![1].river.push({ tile: "5p", tsumogiri: false, riichi: false, called: true });
+  table.players![2].hand_count = 10;
+  table.players![2].melds = [{ name: "MELD_CHI", tiles: ["4p", "5p", "6p"], base_tile: "5p", from: 1 }];
+  table.players![3].river.push({ tile: "5p", tsumogiri: false, riichi: false, called: false });
+  const { actions } = await openFixture(page, table);
+  const indicator = page.locator(".dora-tiles .tile").first();
+  await indicator.hover();
+  await expect(indicator).not.toHaveClass(/dora/);
+  await expect(page.locator(".meld .matching-tile")).toHaveAttribute("aria-label", "4p");
+  await expect(page.locator(".self-hand .tile.dora")).toHaveCount(2);
+
+  const drawn = page.locator(".self-hand .drawn-tile button");
+  await drawn.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const box = (await drawn.boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height - 2;
+  await page.mouse.move(x, y);
+  await expect.poll(async () => (await drawn.boundingBox())!.y).toBeLessThan(box.y - 8);
+  await expect(page.locator(".self-hand .matching-tile.dora")).toHaveCount(2);
+  await expect(page.locator(".meld .matching-tile.dora")).toHaveCount(1);
+  await expect(page.locator(".river .matching-tile.dora")).toHaveCount(1);
+  await expect(page.locator(".called .matching-tile, .back.matching-tile")).toHaveCount(0);
+  await expect(page.locator(".seen-pill")).toContainText("4/4");
+  await page.mouse.click(x, y);
+  await expect.poll(() => actions).toEqual(["draw"]);
+});
+
 test("a failed submission can be retried", async ({ page }) => {
   const { actions, failNext } = await openFixture(page, snapshot());
   failNext();
@@ -1741,6 +1772,50 @@ test("fullscreen targets documentElement so result modals stay inside fullscreen
   expect(modalInsideFullscreen).toBe(true);
 });
 
+test("avatars and controls leave both side hands and their open sets unobstructed", async ({ page }) => {
+  const table = snapshot();
+  for (const seat of [1, 3]) {
+    const left = (seat + 3) % 4;
+    table.players![seat].hand_count = 1;
+    table.players![seat].melds = [
+      { name: "MELD_PON", tiles: ["1m", "1m", "1m"], base_tile: "1m", from: 0 },
+      { name: "MELD_CHI", tiles: ["2p", "3p", "4p"], base_tile: "2p", from: left },
+      { name: "MELD_DAIMINKAN", tiles: ["E", "E", "E", "E"], base_tile: "E", from: 2 },
+      { name: "MELD_PON", tiles: ["6s", "6s", "6s"], base_tile: "6s", from: 2 },
+    ];
+  }
+  await openFixture(page, table);
+  for (const spectator of [false, true]) {
+    if (spectator) {
+      table.spectator = true;
+      table.candidates = [];
+      table.view_version++;
+      await expect(page.locator(".spectator-controls")).toBeVisible();
+    }
+    for (const [width, height] of [[1152, 648], [1280, 720], [1440, 900], [390, 844], [320, 690], [844, 390]]) {
+      await page.setViewportSize({ width, height });
+      const overlaps = await page.evaluate(async () => {
+        await new Promise(requestAnimationFrame);
+        const panels = [...document.querySelectorAll(
+          ".compact-seat-score, .self-info, .quick-toggles, .spectator-controls, .table-hud, .table-tools, .table-controls",
+        )];
+        const collisions = [];
+        for (const tile of document.querySelectorAll(".seat-1 .tile, .seat-3 .tile")) {
+          const a = tile.getBoundingClientRect();
+          for (const panel of panels) {
+            const b = panel.getBoundingClientRect();
+            if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) {
+              collisions.push([tile.closest(".opponent-seat")?.className, panel.className]);
+            }
+          }
+        }
+        return collisions;
+      });
+      expect(overlaps, `${width}×${height} spectator=${spectator}`).toEqual([]);
+    }
+  }
+});
+
 test("right-seat multiple melds stay clear of top-right table tools", async ({ page }) => {
   const table = snapshot([]);
   table.players![1].hand_count = 1;
@@ -1817,15 +1892,25 @@ test("burst AI discards pace step-by-step with tsumogiri/tedashi cues and respec
 
   // Step 1 (seat 1 tedashi) reveals first while seat 3 is still queued
   await expect(page.locator(".river-1 > span")).toHaveCount(1);
-  await expect(page.locator(".opponent-seat.seat-1 .discard-type-badge")).toHaveText("手切");
+  await expect(page.locator(".seat-1 .separated-draw.closing-gap")).toHaveCount(1);
+  await expect(page.locator(".discard-type-badge")).toHaveCount(0);
   await expect(page.locator(".opponent-seat.seat-1 .opponent-hand-slot.is-tedashi-out")).toHaveCount(1);
   await expect(page.locator(".river-3 > span")).toHaveCount(0);
 
-  // All 3 steps finish smoothly and reveal seat 2 + seat 3
+  // Polling the same turn again must not flush the queue.
+  table.view_version++;
+  await page.waitForTimeout(600);
+  await expect(page.locator(".river-2 > span")).toHaveCount(0);
+  await expect(page.locator(".self-hand button:enabled")).toHaveCount(0);
+  // Only the separated tile moves for a draw discard.
   await expect(page.locator(".river-2 > span")).toHaveCount(1, { timeout: 2000 });
+  await expect(page.locator(".seat-2 .separated-draw.is-tsumogiri-out")).toHaveCount(1);
+  await expect(page.locator(".seat-2 .closing-gap")).toHaveCount(0);
   await expect(page.locator(".river-3 > span")).toHaveCount(1, { timeout: 2500 });
   await expect(page.locator(".remaining strong")).toHaveText("61", { timeout: 2500 });
 
+  await expect(page.locator(".self-hand button:enabled")).toHaveCount(1);
+  await expect(page.locator(".river .tsumogiri, .river [data-discard], .river .arriving")).toHaveCount(0);
   // Switch AI discard pace to Instant in Table settings; next burst reveals all seats immediately
   await page.getByRole("button", { name: "牌桌设置" }).click();
   await page.getByRole("group", { name: "AI 出牌节奏" }).getByRole("button", { name: "极速" }).click();
@@ -1835,4 +1920,124 @@ test("burst AI discards pace step-by-step with tsumogiri/tedashi cues and respec
   table.revision = 3;
   table.view_version++;
   await expect(page.locator(".river-3 > span")).toHaveCount(2, { timeout: 1200 });
+});
+
+test("music switches between the lobby and table without leaving a second track playing", async ({ page }) => {
+  await page.addInitScript(() => {
+    // Silence effects so a click or round-start cue cannot count as music.
+    localStorage.setItem("riichilm.volume", "0");
+    const taps: AnalyserNode[] = [];
+    AudioNode.prototype.connect = new Proxy(AudioNode.prototype.connect, {
+      apply(connect, node: AudioNode, args) {
+        if (args[0] === node.context.destination) {
+          const tap = node.context.createAnalyser();
+          Reflect.apply(connect, node, [tap]);
+          taps.push(tap);
+        }
+        return Reflect.apply(connect, node, args);
+      },
+    });
+    Object.assign(window, {
+      audibleOutputs: () => taps.flatMap((tap, index) => {
+        const samples = new Float32Array(tap.fftSize);
+        tap.getFloatTimeDomainData(samples);
+        return samples.some((v) => Math.abs(v) > 0.001) ? [index] : [];
+      }),
+    });
+  });
+  const audible = () => page.evaluate(() => (window as unknown as { audibleOutputs(): number[] }).audibleOutputs());
+  await openFixture(page, snapshot());
+  await page.reload();
+  await expect(page.locator(".start-button")).toBeEnabled();
+  expect(await audible()).toEqual([]);
+  await page.locator(".sound-toggle").click();
+  await expect.poll(audible).toHaveLength(1);
+  const lobby = await audible();
+  await page.locator(".start-button").click();
+  await expect(page.locator(".self-hand")).toBeVisible();
+  await expect(page.locator(".table-music")).toHaveCount(0);
+  await expect(page.getByText("月映川", { exact: true })).toHaveCount(0);
+  await expect.poll(async () => (await audible()).filter((id) => !lobby.includes(id))).toHaveLength(1);
+  await expect.poll(audible).toHaveLength(1);
+  const table = await audible();
+  await page.getByRole("button", { name: "退出牌桌", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "退出牌桌", exact: true }).click();
+  await expect(page.locator(".start-button")).toBeEnabled();
+  await expect.poll(async () => (await audible()).filter((id) => !table.includes(id))).toHaveLength(1);
+  await expect.poll(audible).toHaveLength(1);
+  await page.locator(".sound-toggle").click();
+  await expect.poll(audible).toEqual([]);
+});
+
+test("music uses the launch gesture, follows spectator pause and stops when muted", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("riichilm.sound", "on");
+    const state = window as unknown as { notes: number };
+    state.notes = 0;
+    const original = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args: Parameters<typeof original>) {
+      if ((this.buffer?.duration ?? 0) >= 1) state.notes++;
+      return original.apply(this, args);
+    };
+  });
+  const table = snapshot([]);
+  table.spectator = true;
+  const notes = () => page.evaluate(() => (window as unknown as { notes: number }).notes);
+  await openFixture(page, table);
+  await expect.poll(notes).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "音量设置" }).click();
+  await page.getByRole("slider", { name: "音乐音量" }).fill("0.45");
+  await expect(page.getByRole("slider", { name: "音效音量" })).toHaveValue("0.35");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".sound-popover")).toHaveCount(0);
+  table.paused = true;
+  table.view_version++;
+  await expect(page.getByRole("button", { name: "继续播放" })).toBeVisible();
+  const paused = await notes();
+  await page.waitForTimeout(3400); // More than one bar.
+  expect(await notes()).toBe(paused);
+  table.paused = false;
+  table.view_version++;
+  await expect.poll(notes).toBeGreaterThan(paused);
+  await page.getByRole("button", { name: "音量设置" }).click();
+  await expect(page.locator(".sound-popover")).not.toContainText("月映川");
+  await page.getByRole("button", { name: "关闭音乐", exact: true }).click();
+  const muted = await notes();
+  await page.waitForTimeout(3400);
+  expect(await notes()).toBe(muted);
+  await expect(page.locator(".sound-toggle")).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await page.getByRole("button", { name: "音量设置" }).click();
+  await expect(page.locator(".track-toggle")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("slider", { name: "音乐音量" })).toHaveValue("0.45");
+});
+
+test("large hands stay on one line and four full rivers fit around the scores", async ({ page }) => {
+  const table = snapshot();
+  for (const player of table.players!) {
+    player.river = Array.from({ length: 24 }, (_, i) => ({
+      tile: "4p", tsumogiri: false, riichi: i === 8, called: false,
+    }));
+  }
+  await openFixture(page, table);
+  for (const [width, height, minHand, minRiver] of [[1440, 900, 70, 32], [1280, 720, 56, 24], [390, 844, 24, 16]]) {
+    await page.setViewportSize({ width, height });
+    const hand = page.locator(".self-hand .tile");
+    const first = (await hand.first().boundingBox())!;
+    const drawn = (await hand.last().boundingBox())!;
+    expect(first.width).toBeGreaterThanOrEqual(minHand);
+    expect(first.x).toBeGreaterThanOrEqual(0);
+    expect(drawn.x + drawn.width).toBeLessThanOrEqual(width);
+    expect(first.y).toBeCloseTo(drawn.y, 0);
+    const river = (await page.locator(".river-0 .tile").first().boundingBox())!;
+    expect(river.width).toBeGreaterThanOrEqual(minRiver);
+    for (const pile of await page.locator(".river").all()) {
+      const box = (await pile.boundingBox())!;
+      for (const control of await page.locator(".table-center, .self-hand, .seat-2, .compact-seat-score, .table-controls").all()) {
+        const r = (await control.boundingBox())!;
+        expect(r.x + r.width <= box.x || box.x + box.width <= r.x || r.y + r.height <= box.y || box.y + box.height <= r.y,
+          `${width}: ${await control.getAttribute("class")} covers ${await pile.getAttribute("class")}`).toBeTruthy();
+      }
+    }
+  }
 });

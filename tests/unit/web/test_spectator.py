@@ -25,6 +25,7 @@ def test_pause_step_view_and_speed_never_expose_actions_or_other_hands():
     engine = table()
     engine.control("pause")
     first = engine.publish()
+    assert first["playback_interval"] == 1.5
     engine.drive()
     assert engine.publish()["revision"] == first["revision"]
     engine.control("step")

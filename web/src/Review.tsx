@@ -5,6 +5,9 @@ import {
   ChevronRight,
   Download,
   FileUp,
+  FileCheck2,
+  SlidersHorizontal,
+  Layers3,
   LoaderCircle,
   Play,
   RefreshCw,
@@ -12,11 +15,12 @@ import {
   Tag,
   X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import { useI18n, type Translator } from "./i18n";
 import { useLabels } from "./labels";
 import { Tile } from "./Tile";
+import { doraFromIndicator, isDoraTile } from "./mahjong";
 import type { Catalog, Mode, ReviewDecision, ReviewJobStatus, ReviewReport } from "./types";
 
 type DecisionFilter = "all" | "key" | "mistake" | "meld_riichi" | "divergent";
@@ -168,6 +172,10 @@ export function Review({
   }, [catalog.runs, t, locale]);
 
   const [mjaiText, setMjaiText] = useState(initialMjai);
+  const [fileName, setFileName] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const lastRead = useRef(0);
+  const [importing, setImporting] = useState(false);
   const [modelId, setModelId] = useState(() => selectableModels[0]?.id || "");
   const [compareModelId, setCompareModelId] = useState<string>("");
   const [seat, setSeat] = useState<string>("all");
@@ -195,12 +203,13 @@ export function Review({
   }, [initialMjai, initialMode]);
 
   useEffect(() => {
-    if (!modelId && selectableModels.length > 0) {
-      setModelId(selectableModels[0].id);
-    } else if (modelId && selectableModels.length > 0 && !selectableModels.some((m) => m.id === modelId)) {
-      setModelId(selectableModels[0].id);
+    if (!selectableModels.some((m) => m.id === modelId)) {
+      setModelId(selectableModels[0]?.id ?? "");
     }
-  }, [selectableModels, modelId]);
+    if (compareModelId && !selectableModels.some((m) => m.id === compareModelId)) {
+      setCompareModelId("");
+    }
+  }, [selectableModels, modelId, compareModelId]);
 
 
   useEffect(() => {
@@ -224,6 +233,7 @@ export function Review({
           setSelectedIndex(0);
           setFilter("all");
           setRoundFilter(null);
+          setFocusSeat(null);
           setConfigOpen(false);
         } else if (status.status === "failed") {
           setError(status.error || t("复盘分析失败"));
@@ -241,18 +251,26 @@ export function Review({
     };
   }, [pollingJobId, t]);
 
-  async function handleFileUpload(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function importLog(file?: File) {
+    if (!file || submitting) return;
+    const id = ++lastRead.current;
+    setImporting(true);
     try {
       const text = await file.text();
+      if (lastRead.current !== id) return;
       setMjaiText(text);
+      setFileName(file.name);
       setError("");
     } catch (err) {
-      setError((err as Error).message);
+      if (lastRead.current === id) setError((err as Error).message);
     } finally {
-      e.target.value = "";
+      if (lastRead.current === id) setImporting(false);
     }
+  }
+
+  function selectRound(id: number | null) {
+    setRoundFilter(id === roundFilter ? null : id);
+    setSelectedIndex(0);
   }
 
   async function handleStart() {
@@ -308,6 +326,7 @@ export function Review({
   const filteredDecisions = useMemo(() => {
     if (!report) return [];
     return report.decisions.filter((d) => {
+      if (focusSeat !== null && d.viewer !== focusSeat) return false;
       if (roundFilter !== null && d.round_id !== roundFilter) return false;
       if (filter === "key") return d.is_key_decision;
       if (filter === "mistake") return d.actual.severity === "mistake" || d.actual.severity === "notable";
@@ -315,9 +334,10 @@ export function Review({
       if (filter === "divergent") return Boolean(d.comparison && !d.comparison.top1_agree);
       return true;
     });
-  }, [report, filter, roundFilter]);
+  }, [report, filter, roundFilter, focusSeat]);
 
   const currentDecision = filteredDecisions[selectedIndex] ?? filteredDecisions[0] ?? null;
+  const doraSet = new Set(currentDecision?.table_snapshot.dora_indicators.map(doraFromIndicator));
 
   useEffect(() => {
     if (selectedIndex >= filteredDecisions.length && filteredDecisions.length > 0) {
@@ -325,10 +345,25 @@ export function Review({
     }
   }, [filteredDecisions.length, selectedIndex]);
 
-  useEffect(() => {
-    if (!report || filteredDecisions.length === 0) return;
-    decisionList.current?.children[selectedIndex]?.scrollIntoView({ block: "nearest" });
-  }, [report, filteredDecisions.length, selectedIndex]);
+  useLayoutEffect(() => {
+    const list = decisionList.current;
+    const row = list?.children[selectedIndex];
+    if (!list || !row || !currentDecision) return;
+    // Keep the selected row in the list when it switches from vertical to
+    // horizontal. Scrolling the document would move the hand off screen.
+    const reveal = () => {
+      const box = list.getBoundingClientRect();
+      const item = row.getBoundingClientRect();
+      if (item.top < box.top) list.scrollTop += item.top - box.top;
+      if (item.bottom > box.bottom) list.scrollTop += item.bottom - box.bottom;
+      if (item.left < box.left) list.scrollLeft += item.left - box.left;
+      if (item.right > box.right) list.scrollLeft += item.right - box.right;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [currentDecision, selectedIndex]);
 
   useLayoutEffect(() => {
     if (!report || filteredDecisions.length === 0) return;
@@ -354,27 +389,20 @@ export function Review({
   const handTileProbMap = useMemo(() => {
     const map = new Map<string, { prob: number; isBest: boolean; isActual: boolean }>();
     if (!currentDecision) return map;
-    for (const cand of currentDecision.top_k) {
+    // The same face can be both in hand and freshly drawn. Also keep the
+    // actual choice visible when it falls outside the returned top K.
+    const candidates = [...currentDecision.top_k, { ...currentDecision.actual, is_actual: true }];
+    for (const cand of candidates) {
       const parsed = parseActionVisual(cand.action, t);
       if (!parsed.isDiscardLike || !parsed.primaryTile) continue;
-      const key = `${parsed.primaryTile}:${parsed.tsumogiri ? "D" : "H"}`;
+      const source = cand.action.args.length < 2 ? "?" : parsed.tsumogiri ? "D" : "H";
+      const key = parsed.primaryTile + ":" + source;
       const prev = map.get(key);
-      if (!prev || cand.prob > prev.prob) {
-        map.set(key, {
-          prob: cand.prob,
-          isBest: cand.rank === 1 || Boolean(prev?.isBest),
-          isActual: cand.is_actual || Boolean(prev?.isActual),
-        });
-      }
-      // Also store tile-only fallback for fixtures without drawn/hand distinction.
-      const prevAny = map.get(parsed.primaryTile);
-      if (!prevAny || cand.prob > prevAny.prob) {
-        map.set(parsed.primaryTile, {
-          prob: cand.prob,
-          isBest: cand.rank === 1 || Boolean(prevAny?.isBest),
-          isActual: cand.is_actual || Boolean(prevAny?.isActual),
-        });
-      }
+      map.set(key, {
+        prob: Math.max(prev?.prob ?? 0, cand.prob),
+        isBest: cand.rank === 1 || Boolean(prev?.isBest),
+        isActual: cand.is_actual || Boolean(prev?.isActual),
+      });
     }
     return map;
   }, [currentDecision, t]);
@@ -412,7 +440,7 @@ export function Review({
   };
 
   return (
-    <div className="review-page">
+    <div className={`review-page ${report ? "has-report" : "is-importing"}`}>
       <div className="review-header">
         <div className="review-header-left">
           <button type="button" className="button light" onClick={onBack}>
@@ -420,8 +448,8 @@ export function Review({
             {t("返回大厅")}
           </button>
           <div>
-            <span className="review-kicker">{t("对局复盘分析")}</span>
-            <h1>{t("AI 选牌建议 · 关键失误定位")}</h1>
+            <h1>{t("牌谱复盘")}</h1>
+            {!report && <p>{t("逐手对照实战与 AI 的选择，找出值得回看的局面。")}</p>}
           </div>
         </div>
         <div className="review-header-actions">
@@ -465,29 +493,43 @@ export function Review({
         <section className="review-config panel">
           <div className="review-config-grid">
             <div className="review-mjai-input">
+              <h2><Layers3 size={21} />{t("牌谱文件 / 文本")}</h2>
+              <label className={`review-upload-btn ${dragging ? "dragging" : ""}`}
+                onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setDragging(false);
+                  void importLog(event.dataTransfer.files[0]);
+                }}>
+                {mjaiText.trim() ? <FileCheck2 size={30} /> : <FileUp size={30} />}
+                <strong>{fileName || (mjaiText.trim() ? t("已载入牌谱") : t("导入牌谱文件"))}</strong>
+                <small>{t("点击选择或拖入文件")}</small>
+                <input
+                  type="file"
+                  accept=".jsonl,.txt,.json"
+                  className="sr-only"
+                  aria-label={t("导入牌谱文件")}
+                  disabled={submitting}
+                  onChange={(e) => { void importLog(e.target.files?.[0]); e.target.value = ""; }}
+                />
+              </label>
               <div className="review-field-head">
-                <label htmlFor="review-mjai-textarea">{t("牌谱文件 / 文本")}</label>
-                <label className="button subtle review-upload-btn">
-                  <FileUp size={14} />
-                  {t("导入牌谱文件")}
-                  <input
-                    type="file"
-                    accept=".jsonl,.txt,.json"
-                    className="sr-only"
-                    onChange={(e) => void handleFileUpload(e)}
-                  />
-                </label>
+                <label htmlFor="review-mjai-textarea">{t("粘贴牌谱")}</label>
+                <small>MJAI JSONL · JSON · {t("天凤")}</small>
               </div>
               <textarea
                 id="review-mjai-textarea"
-                rows={7}
+                rows={5}
+                disabled={submitting || importing}
                 placeholder={t("粘贴或导入对局记录（支持 MJAI JSONL / JSON 数组 / 公开天凤 JSON）")}
                 value={mjaiText}
-                onChange={(e) => setMjaiText(e.target.value)}
+                onChange={(e) => { setMjaiText(e.target.value); setFileName(""); }}
               />
             </div>
 
             <div className="review-settings-col">
+              <h2><SlidersHorizontal size={21} />{t("分析设置")}</h2>
               <label>
                 <span>{t("分析用 AI")}</span>
                 <select value={modelId} onChange={(e) => setModelId(e.target.value)} disabled={submitting}>
@@ -536,7 +578,7 @@ export function Review({
                 <button
                   type="button"
                   className="button primary"
-                  disabled={submitting || !mjaiText.trim() || !modelId}
+                  disabled={submitting || importing || !mjaiText.trim() || !modelId}
                   onClick={() => void handleStart()}
                 >
                   {submitting ? <LoaderCircle size={16} className="spin" /> : <Play size={16} />}
@@ -605,90 +647,24 @@ export function Review({
             </div>
           </section>
 
-          {report.comparison_enabled && report.comparison_summary && (
-            <section className="review-compare-banner panel" aria-label={t("双模型复盘对比摘要")}>
-              <div className="review-compare-head">
-                <strong>
-                  {t("双模型对比")}: {report.comparison_models?.a.label || "Model A"} vs {report.comparison_models?.b.label || "Model B"}
-                </strong>
-                <span>
-                  {t("B 模型首选一致率")} {pct(report.comparison_summary.model_b.top1_agreement)} ·{" "}
-                  {t("B 模型 AI 契合度")} {fitScorePct(report.comparison_summary.model_b.mean_nll)}
-                </span>
-              </div>
-              <div className="review-summary-strip">
-                <div className="review-kpi">
-                  <small>{t("模型间首选一致")}</small>
-                  <strong>{pct(report.comparison_summary.top1_agreement_ab)}</strong>
-                </div>
-                <div className="review-kpi is-warn">
-                  <small>{t("首选分歧手数")}</small>
-                  <strong>{report.comparison_summary.top1_disagreement_count}</strong>
-                </div>
-                <div className="review-kpi">
-                  <small>{t("平均 TV 距离")}</small>
-                  <strong>{(report.comparison_summary.mean_tv_distance ?? 0).toFixed(3)}</strong>
-                </div>
-                <div className="review-kpi">
-                  <small>{t("平均 JS 散度")}</small>
-                  <strong>{(report.comparison_summary.mean_js_divergence ?? 0).toFixed(3)}</strong>
-                </div>
-              </div>
-            </section>
-          )}
-
-          <section className="review-seats-row">
-            {[0, 1, 2, 3].map((s) => {
-              const ss = report.seat_summaries[String(s)];
-              if (!ss) return null;
-              return (
-                <div
-                  key={s}
-                  className={`review-seat-card ${focusSeat === s ? "is-active" : ""}`}
-                  onClick={() => setFocusSeat((old) => old === s ? null : s)}
-                >
-                  <div className="review-seat-head">
-                    <span className="review-seat-dot" style={{ background: SEAT_COLORS[s] }} />
-                    <strong>{names[s]}</strong>
-                    <span className="review-rank-pill">#{ss.final_rank}</span>
-                  </div>
-                  <div className="review-seat-metrics">
-                    <span>{ss.final_score.toLocaleString(locale)}</span>
-                    <span>{t("首选一致率")} {pct(ss.top1_agreement)}</span>
-                    <span>{t("疑问手")} {ss.mistake_count}</span>
-                  </div>
-                </div>
-              );
-            })}
-          </section>
-
-          {roundChips.length > 0 && (
-            <section className="review-grp-panel panel">
-              <div className="review-grp-head">
-                <div>
-                  <strong>{t("显示全部局")}</strong>
-                  <small>{t("点击任意一局，只看该局的出牌")}</small>
-                </div>
-                {roundFilter !== null && (
-                  <button type="button" className="button subtle" onClick={() => setRoundFilter(null)}>
-                    {t("显示全部局")}
-                  </button>
-                )}
-              </div>
-              <div className="review-round-pills">
-                {roundChips.map((p) => (
-                  <button
-                    key={p.round_id}
-                    type="button"
-                    className={`review-round-chip ${roundFilter === p.round_id ? "is-active" : ""}`}
-                    onClick={() => setRoundFilter((old) => old === p.round_id ? null : p.round_id)}
-                  >
-                    <strong>{p.label}</strong>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
+          <div className="review-round-pills">
+            <select value={focusSeat ?? ""} aria-label={t("复盘玩家")} onChange={(e) => {
+              setFocusSeat(e.target.value === "" ? null : Number(e.target.value));
+              setSelectedIndex(0);
+            }}>
+              <option value="">{t("全部四席")}</option>
+              {report.seats.map((s) => <option key={s} value={s}>{names[s]}</option>)}
+            </select>
+            <button type="button" aria-pressed={roundFilter === null} onClick={() => selectRound(null)}>
+              {t("显示全部局")}
+            </button>
+            {roundChips.map((p) => (
+              <button key={p.round_id} type="button" className="review-round-chip"
+                aria-pressed={roundFilter === p.round_id} onClick={() => selectRound(p.round_id)}>
+                {p.label}
+              </button>
+            ))}
+          </div>
 
           <div className="review-workspace">
             <aside className="review-list-panel panel">
@@ -703,6 +679,7 @@ export function Review({
                   <button
                     key={key}
                     type="button"
+                    aria-pressed={filter === key}
                     className={`review-filter-btn ${filter === key ? "is-active" : ""}`}
                     onClick={() => {
                       setFilter(key);
@@ -715,7 +692,7 @@ export function Review({
               </div>
 
               <div className="review-nav-bar">
-                <span>{t("共 {count} 手", { count: filteredDecisions.length })}</span>
+                <span>{t("出牌记录")} <b>{currentDecision ? selectedIndex + 1 : 0}</b> / {filteredDecisions.length}</span>
                 <div>
                   <button
                     type="button"
@@ -735,6 +712,12 @@ export function Review({
                   </button>
                 </div>
               </div>
+
+              {filteredDecisions.length > 1 && (
+                <input type="range" className="review-scrub" aria-label={t("跳转到第几手")}
+                  min={1} max={filteredDecisions.length} value={selectedIndex + 1}
+                  onChange={(e) => setSelectedIndex(Number(e.target.value) - 1)} />
+              )}
 
               <div ref={decisionList} className="review-decision-list" role="listbox" aria-label={t("出牌记录")}>
                 {filteredDecisions.length === 0 ? (
@@ -781,6 +764,7 @@ export function Review({
                     <div className="review-snapshot-meta">
                       <div>
                         <strong>{currentDecision.round_label}</strong>
+                        <span>#{currentDecision.decision_index + 1} · {names[currentDecision.viewer]}</span>
                         <span>{t("{count} 本场", { count: currentDecision.table_snapshot.honba })}</span>
                         <span>{t("供托")} {currentDecision.table_snapshot.kyotaku}</span>
                         <span>{t("余牌")} {currentDecision.table_snapshot.live_remaining}</span>
@@ -788,7 +772,7 @@ export function Review({
                       <div className="review-snapshot-dora">
                         <small>{t("宝牌指示")}</small>
                         {currentDecision.table_snapshot.dora_indicators.map((tile, i) => (
-                          <Tile key={i} tile={tile} small dora />
+                          <Tile key={i} tile={tile} small />
                         ))}
                       </div>
                     </div>
@@ -805,48 +789,13 @@ export function Review({
                       </div>
                     )}
 
-                    <div className="review-mini-players">
-                      {currentDecision.table_snapshot.players.map((p) => (
-                        <div
-                          key={p.seat}
-                          className={`review-mini-seat ${p.seat === currentDecision.viewer ? "is-viewer" : ""}`}
-                        >
-                          <div className="review-mini-seat-head">
-                            <span>
-                              <b>{seatWinds[(p.seat - (currentDecision.table_snapshot.players.findIndex((x) => x.dealer)) + 4) % 4]}</b>
-                              {names[p.seat]}
-                              {p.dealer && <em className="review-badge-gold">{t("庄")}</em>}
-                              {p.riichi && <em className="review-badge-crimson">{t("立直")}</em>}
-                            </span>
-                            <strong>{p.score.toLocaleString(locale)}</strong>
-                          </div>
-                          <div className="review-mini-river">
-                            {p.river.map((r, ri) => (
-                              <Tile key={ri} tile={r.tile} small sideways={r.riichi} dim={r.called} />
-                            ))}
-                          </div>
-                          {p.melds.length > 0 && (
-                            <div className="review-mini-melds">
-                              {p.melds.map((m, mi) => (
-                                <span key={mi} className="review-meld-group">
-                                  {m.tiles.map((mt, mti) => (
-                                    <Tile key={mti} tile={mt} small />
-                                  ))}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-
                     {(() => {
                       const viewerPlayer = currentDecision.table_snapshot.players.find(
                         (p) => p.seat === currentDecision.viewer,
                       );
                       if (!viewerPlayer?.hand) return null;
                       const renderHandTile = (tile: string, ti: number, isDrawn: boolean) => {
-                        const info = handTileProbMap.get(`${tile}:${isDrawn ? "D" : "H"}`) ?? handTileProbMap.get(tile);
+                        const info = handTileProbMap.get(`${tile}:${isDrawn ? "D" : "H"}`) ?? handTileProbMap.get(tile + ":?");
                         const barH = info ? Math.max(4, Math.round(info.prob * 28)) : 0;
                         return (
                           <span
@@ -861,7 +810,7 @@ export function Review({
                             ) : (
                               <span className="review-tile-meter is-empty" aria-hidden="true" />
                             )}
-                            <Tile tile={tile} />
+                            <Tile tile={tile} dora={isDoraTile(tile, doraSet)} />
                           </span>
                         );
                       };
@@ -886,16 +835,25 @@ export function Review({
                   <div className="review-policy-card">
                     <div className="review-policy-head">
                       <div className="review-policy-actual">
-                        <span className={`review-sev-tag severity-${currentDecision.actual.severity}`}>
-                          {severityLabel(currentDecision.actual.severity)}
-                        </span>
                         <h3>
                           <span>{t("实战选择")}</span>
                           <ActionTilesChip action={currentDecision.actual.action} fallback={currentDecision.actual.label} t={t} />
                           <em className="review-actual-prob">{pct(currentDecision.actual.prob)}</em>
                         </h3>
                       </div>
+                      {currentDecision.top_k[0] && (
+                        <div className="review-policy-actual is-recommended">
+                          <h3>
+                            <span>{t("AI 首选")}</span>
+                            <ActionTilesChip action={currentDecision.top_k[0].action} fallback={currentDecision.top_k[0].label} t={t} />
+                            <em className="review-actual-prob">{pct(currentDecision.top_k[0].prob)}</em>
+                          </h3>
+                        </div>
+                      )}
                       <div className="review-policy-stats">
+                        <span className={`review-sev-tag severity-${currentDecision.actual.severity}`}>
+                          {severityLabel(currentDecision.actual.severity)}
+                        </span>
                         <span>{t("AI 第 {rank} 选 / 共 {total} 项", { rank: currentDecision.actual.rank, total: currentDecision.num_legal })}</span>
                         <span>{t("局面分歧度")}: {spreadLabel(currentDecision.entropy, t)}</span>
                         {currentDecision.actual.rank > 1 && currentDecision.top_k[0] && (
@@ -1005,12 +963,103 @@ export function Review({
                       </div>
                     )}
                   </div>
+
+                  <div className="review-mini-players">
+                    {currentDecision.table_snapshot.players.map((p) => (
+                      <div
+                        key={p.seat}
+                        className={`review-mini-seat ${p.seat === currentDecision.viewer ? "is-viewer" : ""}`}
+                      >
+                        <div className="review-mini-seat-head">
+                          <span>
+                            <b>{seatWinds[(p.seat - (currentDecision.table_snapshot.players.findIndex((x) => x.dealer)) + 4) % 4]}</b>
+                            {names[p.seat]}
+                            {p.dealer && <em className="review-badge-gold">{t("庄")}</em>}
+                            {p.riichi && <em className="review-badge-crimson">{t("立直")}</em>}
+                          </span>
+                          <strong>{p.score.toLocaleString(locale)}</strong>
+                        </div>
+                        <div className="review-mini-river">
+                          {p.river.map((r, ri) => (
+                            <Tile key={ri} tile={r.tile} small dora={!r.called && isDoraTile(r.tile, doraSet)} sideways={r.riichi} dim={r.called} />
+                          ))}
+                        </div>
+                        {p.melds.length > 0 && (
+                          <div className="review-mini-melds">
+                            {p.melds.map((m, mi) => (
+                              <span key={mi} className="review-meld-group">
+                                {m.tiles.map((mt, mti) => (
+                                  <Tile key={mti} tile={mt} small dora={isDoraTile(mt, doraSet)} />
+                                ))}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </>
               ) : (
-                <p className="muted">{t("请从左侧选择一步查看详情。")}</p>
+                <p className="muted">{t("当前筛选条件下没有决策。")}</p>
               )}
             </section>
           </div>
+          <section className="review-seats-row">
+            {[0, 1, 2, 3].map((s) => {
+              const ss = report.seat_summaries[String(s)];
+              if (!ss) return null;
+              return (
+                <button type="button" aria-pressed={focusSeat === s}
+                  key={s}
+                  className={`review-seat-card ${focusSeat === s ? "is-active" : ""}`}
+                  onClick={() => { setFocusSeat(focusSeat === s ? null : s); setSelectedIndex(0); }}
+                >
+                  <div className="review-seat-head">
+                    <span className="review-seat-dot" style={{ background: SEAT_COLORS[s] }} />
+                    <strong>{names[s]}</strong>
+                    <span className="review-rank-pill">#{ss.final_rank}</span>
+                  </div>
+                  <div className="review-seat-metrics">
+                    <span>{ss.final_score.toLocaleString(locale)}</span>
+                    <span>{t("首选一致率")} {pct(ss.top1_agreement)}</span>
+                    <span>{t("疑问手")} {ss.mistake_count}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </section>
+
+          {report.comparison_enabled && report.comparison_summary && (
+            <section className="review-compare-banner panel" aria-label={t("双模型复盘对比摘要")}>
+              <div className="review-compare-head">
+                <strong>
+                  {t("双模型对比")}: {report.comparison_models?.a.label || "Model A"} vs {report.comparison_models?.b.label || "Model B"}
+                </strong>
+                <span>
+                  {t("B 模型首选一致率")} {pct(report.comparison_summary.model_b.top1_agreement)} ·{" "}
+                  {t("B 模型 AI 契合度")} {fitScorePct(report.comparison_summary.model_b.mean_nll)}
+                </span>
+              </div>
+              <div className="review-summary-strip">
+                <div className="review-kpi">
+                  <small>{t("模型间首选一致")}</small>
+                  <strong>{pct(report.comparison_summary.top1_agreement_ab)}</strong>
+                </div>
+                <div className="review-kpi is-warn">
+                  <small>{t("首选分歧手数")}</small>
+                  <strong>{report.comparison_summary.top1_disagreement_count}</strong>
+                </div>
+                <div className="review-kpi">
+                  <small>{t("平均 TV 距离")}</small>
+                  <strong>{(report.comparison_summary.mean_tv_distance ?? 0).toFixed(3)}</strong>
+                </div>
+                <div className="review-kpi">
+                  <small>{t("平均 JS 散度")}</small>
+                  <strong>{(report.comparison_summary.mean_js_divergence ?? 0).toFixed(3)}</strong>
+                </div>
+              </div>
+            </section>
+          )}
         </div>
       )}
     </div>
